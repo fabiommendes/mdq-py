@@ -81,7 +81,9 @@ invalid document. Use `-` as the file to read from stdin (`import` also needs
 `--format`). `show` and `export` infer the input format from the suffix
 (`.mdq.md`, `.md`, `.mdq`, `.yaml`, `.yml` or `.json`) and exit 2 for any other.
 
-`import` and `export` support `aiken`, `gift` and `moodle-xml`. The format is
+`import` supports `aiken`, `gift` and `moodle-xml`. `export` supports those and
+`qti-2.1` (`qti` is an alias), which exports multiple choice, multiple selection
+and true or false questions. The format is
 inferred from the file extension if `--format` is not given. Run `mdq --help`
 or `mdq <command> --help` for all options.
 
@@ -139,7 +141,7 @@ Other useful parts of the API:
 
 `mdq.convert.import_question(source, format=...)` and
 `mdq.convert.export_question(question, format=...)` convert one question
-from and to `"gift"`, `"moodle-xml"` and `"aiken"`.
+from and to `"gift"`, `"moodle-xml"` and `"aiken"`. `"qti-2.1"` only exports.
 
 ### Diagnostics
 
@@ -213,7 +215,9 @@ exits 1. `mdq import --html markdown` selects the Markdown conversion; if
 | `line-breaks-dropped` | warning | Aiken | export | A line break inside a choice is written as a space. |
 | `indentation-lost` | warning | GIFT | export | A text has a line, other than the first, that starts with a space or tab. Moodle trims every line. |
 | `field-dropped` | warning | all | export, import | A field with a value that changes what the student sees or how the response is graded has no place in the target (`tags`, `weight`, `shuffle`, `grading`, `domain`, `decimalPlaces`, `preAccept`, and so on, by format), or an import drops a Moodle element (`<correctfeedback>`, `<hint>`) or a field of a later statement of a true or false group. One per field. |
-| `metadata-dropped` | info | all | export | `id`, `comment`, `author`, `uuid`, `locale` or a `meta` key other than `generalFeedback` is dropped. |
+| `metadata-dropped` | info | all | export | `id`, `comment`, `author`, `uuid`, `locale` or a `meta` key other than `generalFeedback` is dropped. QTI 2.1 uses `id` and `locale`, and drops `tags` too. |
+| `html-dropped` | warning | QTI 2.1 | export | An HTML element or attribute in the text that is outside the QTI 2.1 content model (`<details>`, `<s>`, `style`) is dropped and its text kept. |
+| `resource-not-packaged` | warning | QTI 2.1 | export | An image with a local path in a single item: the file is not in the XML, and `src` stays as written. |
 | `partial-credit-dropped` | warning | all | export, import | Import: a short-answer entry with partial or negative credit is a `reject` answer; a numeric one is dropped, and without a 100% answer the best positive one is the answer. Aiken export: the first choice with the highest score is the only correct one. |
 | `answer-dropped` | warning | GIFT, Moodle XML | import, export | Import: a 0% numeric answer, a second 100% one or a `*` at 100% is dropped. Export: a short-answer literal of a cloze blank that has no cloze form (`~`, a backslash before `~`, `}`, `#` or at the end) is dropped. |
 | `wildcard-to-regex` | warning | GIFT, Moodle XML | import | A `*` inside a short answer is Moodle's wildcard: it becomes an MDQ regex that matches the whole response (`*` is any text, other characters are literal, case is ignored). |

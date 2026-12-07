@@ -34,6 +34,8 @@ CONVERTER_CODES: dict[str, Severity] = {
     "indentation-lost": "warning",
     "field-dropped": "warning",
     "metadata-dropped": "info",
+    "html-dropped": "warning",
+    "resource-not-packaged": "warning",
     # Export and import.
     "partial-credit-dropped": "warning",
     "answer-dropped": "warning",

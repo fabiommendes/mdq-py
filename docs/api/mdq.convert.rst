@@ -17,4 +17,8 @@ mdq.convert
 
 .. autodata:: mdq.convert.FORMATS
 
+.. autodata:: mdq.convert.IMPORT_FORMATS
+
+.. autodata:: mdq.convert.EXPORT_FORMATS
+
 .. autodata:: mdq.convert.CONVERTER_CODES

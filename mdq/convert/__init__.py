@@ -3,7 +3,9 @@ Convert questions to different formats.
 """
 
 from ._base import (
+    EXPORT_FORMATS,
     FORMATS,
+    IMPORT_FORMATS,
     Converted,
     dump_question,
     export_question,
@@ -19,5 +21,7 @@ __all__ = [
     "dump_question",
     "Converted",
     "FORMATS",
+    "IMPORT_FORMATS",
+    "EXPORT_FORMATS",
     "CONVERTER_CODES",
 ]

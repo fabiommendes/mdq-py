@@ -32,7 +32,7 @@ import pytest
 
 from mdq import load
 from mdq._diagnostics import Diagnostic
-from mdq.convert import FORMATS, Converted, dump_question, load_question
+from mdq.convert import IMPORT_FORMATS, Converted, dump_question, load_question
 from mdq.models import Exam, Question
 from _corpus import EXAMPLES_ROOT, VALID_EXAMS_DIR, VALID_PARSED
 
@@ -98,7 +98,7 @@ def test_there_are_questions() -> None:
     assert len(QUESTIONS) > 50
 
 
-@pytest.mark.parametrize("format", FORMATS)
+@pytest.mark.parametrize("format", IMPORT_FORMATS)
 def test_snapshot(format: str) -> None:
     path = SNAPSHOT_DIR / f"{format}.json"
     actual = _snapshot(format)

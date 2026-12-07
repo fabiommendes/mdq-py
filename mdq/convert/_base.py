@@ -25,10 +25,33 @@ from ..models import Question
 from ..types import QuestionType
 from ._codes import CONVERTER_CODES
 
-type Format = Literal["aiken", "gift", "moodle-xml"]
+type Format = Literal["aiken", "gift", "moodle-xml", "qti-2.1"]
 
-#: Every format `mdq.convert` can import from and export to.
-FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml")
+#: Every format `mdq.convert` can import from.
+IMPORT_FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml")
+
+#: Every format `mdq.convert` can export to.
+EXPORT_FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml", "qti-2.1")
+
+#: Every format `mdq.convert` knows: the union of `IMPORT_FORMATS` and `EXPORT_FORMATS`.
+FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml", "qti-2.1")
+
+#: Other names of a format, by their lower case.
+FORMAT_ALIASES: dict[str, Format] = {"qti": "qti-2.1"}
+
+
+def canonical_format(format: str) -> str:
+    """
+    The name in `FORMATS` of `format`: lower case, with an alias resolved.
+
+    Raises:
+        ValueError: `format` is not a format.
+    """
+    format = format.lower()
+    format = FORMAT_ALIASES.get(format, format)
+    if format not in FORMATS:
+        raise ValueError(f"Unknown format: {format}")
+    return format
 
 
 class ParserError(ParseError):
@@ -136,11 +159,20 @@ class ConversionBase[Q](ABC):
     #: The question types the format imports and exports.
     supports: ClassVar[frozenset[QuestionType]]
 
-    @abstractmethod
+    #: The format can be imported: `parse` and `to_mdq` work.
+    imports: ClassVar[bool] = True
+
+    #: The format can be exported: `from_mdq` and `render` work.
+    exports: ClassVar[bool] = True
+
     def to_mdq(self, external: Q, report: Report, /) -> Question:
         """
         Import question to a MDQ representation.
+
+        Raises:
+            NotImplementedError: the format is export only.
         """
+        raise NotImplementedError(f"{self.name} cannot be imported")
 
     @abstractmethod
     def from_mdq(self, mdq: Question, report: Report, /) -> Q:
@@ -154,7 +186,6 @@ class ConversionBase[Q](ABC):
         """
         return str(external)
 
-    @abstractmethod
     def parse(self, source: str, report: Report | None = None, /) -> Q:
         """
         Parse source code in the external format into the internal
@@ -163,7 +194,9 @@ class ConversionBase[Q](ABC):
 
         Raises:
             ParserError: the source has a syntax error.
+            NotImplementedError: the format is export only.
         """
+        raise NotImplementedError(f"{self.name} cannot be imported")
 
 
 def load_converter(format: str) -> ConversionBase[Any]:
@@ -177,7 +210,7 @@ def load_converter(format: str) -> ConversionBase[Any]:
     Raises:
         ValueError: `format` is not one of `FORMATS`.
     """
-    format = format.lower()
+    format = canonical_format(format)
     match format:
         case "aiken":
             from ._aiken import Aiken
@@ -191,6 +224,10 @@ def load_converter(format: str) -> ConversionBase[Any]:
             from ._moodle_xml import MoodleXml
 
             return MoodleXml()
+        case "qti-2.1":
+            from ._qti import Qti21
+
+            return Qti21()
         case _:
             raise ValueError(f"Unknown format: {format}")
 
@@ -242,6 +279,8 @@ def require_markdownify() -> None:
 def _load(source: str, format: str, html: HtmlMode) -> tuple[Converted[Question], Exception | None]:
     """`load_question`, and the exception that stopped the conversion, if any."""
     converter = load_converter(format)
+    if not converter.imports:
+        raise ValueError(f"{format!r} cannot be imported (expected one of {', '.join(IMPORT_FORMATS)})")
     if html not in ("block", "markdown"):
         raise ValueError(f"Unknown html mode: {html!r} (expected 'block' or 'markdown')")
     if html == "markdown":
@@ -299,7 +338,7 @@ def load_question(
             optional `markdownify` package (extra `mdq[html]`).
 
     Raises:
-        ValueError: `format` is not one of `FORMATS`, or `html` is unknown.
+        ValueError: `format` is not one of `IMPORT_FORMATS`, or `html` is unknown.
         ImportError: `html` is `"markdown"` and `markdownify` is missing.
     """
     return _load(source, format, html)[0]
@@ -318,13 +357,15 @@ def dump_question(question: Question, /, *, format: str) -> Converted[str]:
         format: The external question format.
 
     Raises:
-        ValueError: `format` is not one of `FORMATS`.
+        ValueError: `format` is not one of `EXPORT_FORMATS`.
     """
     return _dump(question, format)[0]
 
 
 def _dump(question: Question, format: str) -> tuple[Converted[str], Exception | None]:
     converter = load_converter(format)
+    if not converter.exports:
+        raise ValueError(f"{format!r} cannot be exported (expected one of {', '.join(EXPORT_FORMATS)})")
     report = Report(converter.name)
     try:
         if question.type not in converter.supports:
@@ -370,7 +411,7 @@ def import_question(
             question the models reject (`invalid-question`); or, if
             `strict`, a warning. `__cause__` is the `ParserError` of a
             syntax error.
-        ValueError: `format` is not one of `FORMATS`, or `html` is unknown.
+        ValueError: `format` is not one of `IMPORT_FORMATS`, or `html` is unknown.
         ImportError: `html` is `"markdown"` and `markdownify` is missing.
     """
     result, cause = _load(source, format, html)
@@ -394,7 +435,7 @@ def export_question(question: Question, /, *, format: str, strict: bool = False)
         ConversionError: the format cannot hold the question
             (`unsupported-type` for a type it does not support); or, if
             `strict`, a warning.
-        ValueError: `format` is not one of `FORMATS`.
+        ValueError: `format` is not one of `EXPORT_FORMATS`.
     """
     result, cause = _dump(question, format)
     text: str = _unwrap(result, cause, strict)

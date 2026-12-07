@@ -10,6 +10,13 @@ that it implements.
 
 ## [Unreleased]
 
+### Added
+
+- QTI 2.1 export (`format="qti-2.1"`, alias `qti`): `export_question` and `dump_question` give the XML of an `assessmentItem` for `multiple-choice`, `multiple-selection` and `true-false` questions. Markdown becomes the XHTML subset of QTI (`html-dropped` for what QTI cannot hold). The grading is exact for every strategy: an item with no feedback uses the standard `match_correct` or `map_response` template when it gives the score, and otherwise carries an explicit `responseProcessing`. True or false is a `matchInteraction`. Other types are `unsupported-type` for now. New converter codes: `html-dropped` and `resource-not-packaged`.
+- `mdq.convert.IMPORT_FORMATS` and `mdq.convert.EXPORT_FORMATS`. `FORMATS` is their union. `mdq import` and `mdq export` list and accept the formats of their direction, and `mdq import --format qti-2.1` exits with 2.
+- `ConversionBase.imports` and `ConversionBase.exports` declare what a format does. `parse` and `to_mdq` are no longer abstract: they raise `NotImplementedError`.
+- `lxml` is a test dependency, for the XSD validation of the QTI export. The tests download the QTI 2.1 XSD from 1EdTech (its license does not allow redistribution) and skip when they cannot.
+
 ## [0.3.0] - 2026-11-20
 
 Implements MDQ specification 0.3.0. The `$id` of the bundled schema is now `https://cdn.jsdelivr.net/npm/@mdq-format/schema@0.3/mdq.schema.json`.

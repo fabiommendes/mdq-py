@@ -12,7 +12,8 @@ import typer
 
 from .._diagnostics import Diagnostic
 from .._loading import InvalidDocument, parse
-from ..convert import FORMATS, dump_question, load_question
+from ..convert import EXPORT_FORMATS, FORMATS, IMPORT_FORMATS, dump_question, load_question
+from ..convert._base import FORMAT_ALIASES, canonical_format
 from ._app import app
 from ._io import (
     EXIT_INVALID,
@@ -25,7 +26,7 @@ from ._io import (
     writing,
 )
 
-FORMAT_SUFFIX_ALIASES = {"xml": "moodle-xml", "moodlexml": "moodle-xml"}
+FORMAT_SUFFIX_ALIASES = {"xml": "moodle-xml", "moodlexml": "moodle-xml", **FORMAT_ALIASES}
 HTML_MODES = ("block", "markdown")
 
 
@@ -50,7 +51,7 @@ def import_(
         None,
         "--format",
         help=(
-            f"External format to import from ({', '.join(FORMATS)}; "
+            f"External format to import from ({', '.join(IMPORT_FORMATS)}; "
             "default: inferred from FILE's extension)."
         ),
     ),
@@ -77,6 +78,7 @@ def import_(
     fmt = _check_format(
         format or _format_from_suffix(file),
         f"cannot infer a format from {display_name(file)}; pass --format",
+        IMPORT_FORMATS,
     )
     if html not in HTML_MODES:
         fail(f"Unknown --html value: {html} (expected one of {', '.join(HTML_MODES)})")
@@ -113,7 +115,7 @@ def export(
         None,
         "--format",
         help=(
-            f"External format to export to ({', '.join(FORMATS)}; "
+            f"External format to export to ({', '.join(EXPORT_FORMATS)}; "
             "default: inferred from -o's extension, falling back to 'aiken')."
         ),
     ),
@@ -128,7 +130,9 @@ def export(
     Export an MDQ question document to an external format.
     """
 
-    fmt = _check_format(format or (output and _format_from_suffix(output)) or "aiken", "")
+    fmt = _check_format(
+        format or (output and _format_from_suffix(output)) or "aiken", "", EXPORT_FORMATS
+    )
     source = read_source(file)
     try:
         with reading(file):
@@ -176,16 +180,23 @@ def _format_from_suffix(file: Path) -> str | None:
     return FORMAT_SUFFIX_ALIASES.get(suffix, suffix)
 
 
-def _check_format(fmt: str | None, missing_message: str) -> str:
+def _check_format(fmt: str | None, missing_message: str, allowed: tuple[str, ...]) -> str:
     """
-    `fmt` if it names a converter, else end the command with exit code 2:
-    `missing_message` when there is no format, or an unknown-format error.
+    The name in `FORMATS` of `fmt` if it is one of `allowed`, else end the command
+    with exit code 2: `missing_message` when there is no format, or an
+    unknown-format error.
     """
     if fmt is None:
         fail(missing_message)
-    if fmt.lower() not in FORMATS:
-        fail(f"Unknown format: {fmt} (expected one of {', '.join(FORMATS)})")
-    return fmt
+    try:
+        canonical = canonical_format(fmt)
+    except ValueError:
+        canonical = fmt.lower()
+    if canonical in FORMATS and canonical not in allowed:
+        fail(f"Format {canonical} is not available for this command (expected one of {', '.join(allowed)})")
+    if canonical not in allowed:
+        fail(f"Unknown format: {fmt} (expected one of {', '.join(allowed)})")
+    return canonical
 
 
 def _write_output(content: str, output: Path | None) -> None:
