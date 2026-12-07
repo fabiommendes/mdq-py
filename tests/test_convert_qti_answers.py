@@ -206,15 +206,24 @@ def test_short_answer_literals() -> None:
 
 
 def test_short_answer_literal_is_exact_where_a_regex_can_say_it() -> None:
-    xml, codes = _export(_short(accept=["Brasília", "d'água", "H₂O"]))
+    xml, codes = _export(_short(accept=["Brasília", "d'água", "H2O"]))
     assert codes == []
     evaluator = Evaluator(xml)
-    for response in ["BRASILIA", " brasília ", "Bra\u0301si\u0301lia", "d\u2019agua", "H2O", "h\u2082o"]:
+    for response in ["BRASILIA", " brasília ", "Bra\u0301si\u0301lia", "d\u2019agua", "H2O", "h2o"]:
         assert evaluator.run(response)[0] == 1.0, response
     for response in ["Brasil", "dagua", "H3O"]:
         assert evaluator.run(response)[0] == 0.0, response
     _, codes = _export(_short(accept=["Brasília"], diacritics="keep"))
     assert codes == []
+
+
+def test_short_answer_literal_does_not_normalize_compatibility_characters() -> None:
+    """The documented limit: a response typed with compatibility characters is not normalized."""
+    xml, codes = _export(_short(accept=["H2O", "Amazônia"]))
+    assert codes == []
+    evaluator = Evaluator(xml)
+    for response in ["h\u2082o", "\uff28\uff12\uff2f", "\U0001d400mazônia", "\uff21mazônia"]:
+        assert evaluator.run(response)[0] == 0.0, response
 
 
 @pytest.mark.parametrize(

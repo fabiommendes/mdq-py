@@ -153,7 +153,7 @@ Other useful parts of the API:
 `mdq.convert.export_question(question, format=...)` convert one question
 from and to `"gift"`, `"moodle-xml"` and `"aiken"`. `"qti-2.1"` only exports.
 `mdq.convert.export_package(questions, format="qti-2.1", base_dir=...)` (and
-`dump_package`) gives the zip of a QTI 2.1 package, one item for each question.
+`dump_package`) gives the zip of a QTI 2.1 package, one item for each question. The `patternMatch` of a literal short answer lists only code points of the Basic Multilingual Plane: responses typed with compatibility characters (e.g. fullwidth or mathematical letters) are not normalized.
 An error in one question fails the whole package; the path of each diagnostic
 starts with the index of its question.
 

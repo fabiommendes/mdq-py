@@ -9,6 +9,9 @@ NFC with `UNICODE_SPACE` removed from its ends, patterns.md, "Regex subject")
 is written into the pattern: it may start and end with `UNICODE_SPACE`. The NFC
 of the response cannot be written. The `n` flag turns each literal letter into the
 class of the letters that the strip changes to it, followed by any marks.
+
+A pattern lists only code points of the Basic Multilingual Plane: the case variants
+and the stripped forms of the `i` and `n` flags stop there.
 """
 
 from __future__ import annotations
@@ -34,6 +37,10 @@ _CONTROL_ESCAPES: Final = {"t": 0x09, "n": 0x0A, "v": 0x0B, "f": 0x0C, "r": 0x0D
 _ESCAPE_OUTSIDE: Final = frozenset("\\|.^-?*+{}()[]")
 _ESCAPE_INSIDE: Final = frozenset("\\^-[]")
 _MAX_RANGE_VARIANTS: Final = 512
+#: Patterns list no code point above the BMP that they do not get from the MDQ regex or
+#: literal: a class with an astral code point breaks the engines that read a regex without
+#: the `u` flag (a client-side scorer in JavaScript).
+_BMP: Final = 0x10000
 
 
 @cache
@@ -93,7 +100,7 @@ def _space_class() -> str:
 def _case_variants() -> dict[str, list[str]]:
     """Each cased code point to the code points with the same simple case folding."""
     groups: dict[str, list[str]] = {}
-    for code in range(0x30000):
+    for code in range(_BMP):
         char = chr(code)
         if 0xD800 <= code <= 0xDFFF:
             continue
@@ -141,6 +148,14 @@ def _class_char(char: str) -> str:
     return "\\" + char if char in _ESCAPE_INSIDE else char
 
 
+def _class_or_char(codes: list[int]) -> str:
+    """The class of the code points `codes`, or the code point itself when there is only one."""
+    members = sorted(set(codes))
+    if len(members) == 1:
+        return _char(chr(members[0]))
+    return f"[{_body(members)}]"
+
+
 def _strip(text: str) -> str:
     """The `n` flag on a text: NFD, remove the `nonspacing` marks, NFC."""
     marks = _tables()[1]
@@ -151,7 +166,7 @@ def _strip(text: str) -> str:
 def _stripped_forms() -> dict[str, list[int]]:
     """Each code point that the `n` flag changes to the one it becomes (`á` to `a`)."""
     forms: dict[str, list[int]] = {}
-    for code in (*range(0xC0, 0x30000), *range(0xE0000, 0xE1000)):
+    for code in range(0xC0, _BMP):
         if 0xD800 <= code <= 0xDFFF:
             continue
         char = chr(code)
@@ -270,7 +285,7 @@ class _Translator:
             variants = _variants(char) if self.ignore_case else [char]
             members = [ord(v) for v in variants]
             members += [c for v in variants for c in _stripped_forms().get(v, [])]
-            return f"([{_body(members)}]{_mark_class()})"
+            return f"({_class_or_char(members)}{_mark_class()})"
         if self.ignore_case:
             variants = _variants(char)
             if len(variants) > 1:

@@ -590,3 +590,26 @@ def test_true_false_score_is_exact(case: dict[str, Any], weight: float) -> None:
             continue
         pairs = [f"{k} {true_id if v else false_id}" for k, v in marks.items() if v is not None]
         _check(question, marks, pairs, _number(example["score"]), example.get("feedback"))
+
+
+#: The longest `pattern` of the corpus export. A letter takes about 70 characters (a class
+#: of the letter and its Latin variants, and the one of the removable code points between
+#: letters). The longest literal of the corpus has a phrase of 28 letters and takes 2000, so
+#: 3000 leaves room and still fails for a pattern with the compatibility variants or an astral
+#: range, which takes 4 KB for one word.
+PATTERN_BOUND = 3000
+
+
+def test_corpus_patterns_are_bmp_only_and_short() -> None:
+    patterns: list[tuple[str, str]] = []
+    for name, question in SUPPORTED:
+        value = dump_question(question, format="qti-2.1").value
+        if value is None:
+            continue
+        for element in ET.fromstring(value.encode("utf-8")).iter():
+            if "pattern" in element.attrib:
+                patterns.append((name, element.attrib["pattern"]))
+    assert patterns
+    for name, pattern in patterns:
+        assert max(map(ord, pattern)) < 0x10000, name
+        assert len(pattern) < PATTERN_BOUND, (name, len(pattern))

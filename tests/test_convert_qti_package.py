@@ -448,3 +448,21 @@ def test_cli_an_unwritable_output_is_a_usage_error(tmp_path: Path) -> None:
     out = tmp_path / "nao" / "existe" / "x.zip"
     result = runner.invoke(app, ["export", str(_source(tmp_path, "q1.mdq.md")), "-o", str(out)])
     assert result.exit_code == 2
+
+
+def test_cli_uses_the_file_stem_when_the_question_has_no_id(tmp_path: Path) -> None:
+    body = "Qual é a capital?\n\n* [ ] Rio\n* [*] Brasília\n"
+    first = tmp_path / "capital.mdq.md"
+    second = tmp_path / "2 rio.mdq.md"
+    named = tmp_path / "named.mdq.md"
+    first.write_text(body, encoding="utf-8")
+    second.write_text(body, encoding="utf-8")
+    named.write_text("---\nid: dado\n---\n\n" + body, encoding="utf-8")
+    result = runner.invoke(app, ["export", str(first), "--format", "qti-2.1"])
+    assert result.exit_code == 0, result.output
+    assert 'identifier="capital"' in result.output
+    out = tmp_path / "banco.zip"
+    result = runner.invoke(app, ["export", str(first), str(second), str(named), "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    items = sorted(n for n in zipfile.ZipFile(out).namelist() if n.startswith("items/"))
+    assert items == ["items/capital.xml", "items/dado.xml", "items/q-2-rio.xml"]

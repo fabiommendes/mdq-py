@@ -23,6 +23,11 @@ from mdq.convert import dump_question
 from mdq.convert._qti_literal import literal_pattern
 from mdq.models import AnswerPattern
 
+#: A letter takes about 70 characters (a class of the letter and its Latin variants, and the
+#: class of the removable code points between letters), plus the two ends: 1500 holds a word
+#: of 20 letters. A pattern with the compatibility variants or an astral range is 4 KB for one word.
+PATTERN_BOUND = 1500
+
 LITERALS = [
     "Brasília",
     "caixa d'água",
@@ -30,9 +35,9 @@ LITERALS = [
     "Rio Negro",
     "Straße",
     "Ørsted",
-    "H₂O",
+    "H2O",
     "São Paulo",
-    "ﬁlho",
+    "filho",
     "Maceió",
     "Æther",
 ]
@@ -77,7 +82,7 @@ VARIANTS = {
     "invisible": lambda t: t[:1] + "​­" + t[1:],
     "drop": lambda t: t[:-1],
     "ascii-ss": lambda t: t.replace("ß", "ss"),
-    "compat": lambda t: unicodedata.normalize("NFKC", t),
+    "nfkc-latin": lambda t: t.replace("ﬁ", "fi"),
 }
 
 
@@ -165,8 +170,16 @@ def test_fill_in_choice_blank_negative_score_clamps_the_mean() -> None:
 
 def test_pattern_is_compact() -> None:
     pattern, _ = literal_pattern("brasilia", exact=False, diacritics="fold")
-    assert len(pattern) < 2000
+    assert len(pattern) < PATTERN_BOUND
     assert "\\p{Mn}" in pattern
+
+
+@pytest.mark.parametrize("diacritics", ["fold", "keep"])
+@pytest.mark.parametrize("exact", [False, True])
+def test_pattern_has_only_bmp_code_points(exact: bool, diacritics: str) -> None:
+    pattern, _ = literal_pattern("amazônia", exact=exact, diacritics=diacritics)  # type: ignore[arg-type]
+    assert max(map(ord, pattern)) < 0x10000
+    assert len(pattern) < PATTERN_BOUND
 
 
 def test_category_mn_follows_the_nonspacing_table() -> None:

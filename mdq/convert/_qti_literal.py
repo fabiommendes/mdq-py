@@ -18,6 +18,15 @@ normalized literal stands for a set of code points of the response:
 
 The sets come from the same tables as the comparison (`inexact-tables.json`),
 so the pattern follows the model and not the Unicode of the platform.
+
+The pattern is practical, not exhaustive: it lists only code points of the Basic
+Multilingual Plane (a class with an astral code point breaks a regex engine that
+reads no `u` flag) and it leaves out the compatibility variants of NFKC. Responses
+typed with compatibility characters (for example fullwidth or mathematical letters,
+circled letters, ligatures and superscripts) are not normalized. The pattern
+keeps the white space, the case, the quotes and dashes, the invisible characters of
+the BMP and the precomposed variants of a letter (Latin ones included), as well as
+`ß` for `ss`.
 """
 
 from __future__ import annotations
@@ -33,18 +42,19 @@ from ._qti_regex import (
     _NOT_XML,
     NONSPACING,
     UntranslatableRegex,
-    _char,
     _body,
+    _char,
+    _class_or_char,
     _space_class,
     _tables,
 )
 
 __all__ = ["literal_pattern"]
 
-#: The code points that can be in a response: the first three planes, and the
-#: tags and variation selectors of plane 14 (the invisible characters).
-_SCAN: Final = (*range(0x30000), *range(0xE0000, 0xE1000))
+#: The code points that the pattern can list: the Basic Multilingual Plane.
+_SCAN: Final = range(0x10000)
 _SPACE_RUN_RE = re.compile(f"[{UNICODE_SPACE}]+")
+_SPACE_RE = re.compile(f"[{UNICODE_SPACE}]")
 
 
 def _core(value: str, diacritics: Diacritics) -> str:
@@ -61,6 +71,11 @@ def _core(value: str, diacritics: Diacritics) -> str:
 def inexact_form(value: str, diacritics: Diacritics) -> str:
     """`value` after the six steps of the inexact comparison."""
     return _SPACE_RUN_RE.sub(" ", _core(value, diacritics)).strip(" ")
+
+
+def _latin_variant(char: str, core: str) -> bool:
+    """Whether `char` is the letter `core` with marks or another case, or a letter of Latin-1 to Latin Extended-B."""
+    return ord(char) < 0x250 or unicodedata.normalize("NFD", _core(char, "keep"))[:1] == core
 
 
 class _Sets:
@@ -81,10 +96,15 @@ class _Sets:
             if _NOT_XML.match(char):
                 continue
             core = _core(char, diacritics)
+            if unicodedata.decomposition(char).startswith("<") and not _SPACE_RE.fullmatch(char):
+                continue  # an NFKC variant (fullwidth, circled, ligature): not normalized
             if not core:
                 removed.append(code)
             elif _SPACE_RUN_RE.fullmatch(core):
-                space.append(code)
+                if _SPACE_RE.fullmatch(char):  # not a spacing accent that only folds to a space
+                    space.append(code)
+            elif diacritics == "fold" and len(core) == 1 and not _latin_variant(char, core):
+                continue  # a phonetic or modifier letter that only the `letters` table folds
             elif len(core) == 1:
                 single.setdefault(core, []).append(code)
             elif " " not in core:
@@ -142,12 +162,12 @@ def _inexact_unit(char: str, sets: _Sets) -> str:
     members = list(sets.single.get(char, []))
     if ord(char) not in members:
         members.append(ord(char))
-    alternatives = [f"[{_body(members)}]"]
+    alternatives = [_class_or_char(members)]
     if sets.diacritics == "keep" and len(unicodedata.normalize("NFD", char)) > 1:
         # The letter and its marks in separate code points: the letter in any of its forms.
         base = unicodedata.normalize("NFD", char)[0]
         bases = [*sets.single.get(base, []), ord(base)]
-        alternatives.append(f"[{_body(bases)}]" + "".join(_char(m) for m in _marks(char)))
+        alternatives.append(_class_or_char(bases) + "".join(_char(m) for m in _marks(char)))
     return _group(alternatives)
 
 

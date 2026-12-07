@@ -23,6 +23,7 @@ from ..convert import (
     load_question,
 )
 from ..convert._base import FORMAT_ALIASES, canonical_format
+from ..models import Question
 from ._app import app
 from ._io import (
     EXIT_INVALID,
@@ -170,7 +171,10 @@ def export(
         source = read_source(file)
         try:
             with reading(file):
-                questions.append(parse(source, kind="question", ids="fill"))
+                question = parse(source, kind="question", ids="fill")
+            if canonical_format(fmt) == "qti-2.1" and not is_stdin(file):
+                question = _named_by_file(question, file)
+            questions.append(question)
         except InvalidDocument as exc:
             invalid_document(exc)
 
@@ -201,6 +205,16 @@ def export(
     _report(converted.diagnostics, strict, verbose)
     assert converted.value is not None
     _write_output(converted.value, output)
+
+
+def _named_by_file(question: Question, file: Path) -> Question:
+    """`question`, with the stem of `file` (minus `.mdq`) as its `id` if it has no `id` or `uuid`."""
+    if question.id or question.uuid:
+        return question
+    stem = file.stem
+    if stem.lower().endswith(".mdq"):
+        stem = stem[:-4]
+    return question.model_copy(update={"id": stem}) if stem else question
 
 
 def _without_index(path: tuple[str | int, ...], files: list[Path]) -> tuple[str | int, ...]:
