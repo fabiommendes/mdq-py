@@ -12,6 +12,7 @@ check embedded MathML.
 
 from __future__ import annotations
 
+import math
 import re
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -98,6 +99,30 @@ def validation_errors(xml: str) -> list[str]:
 type Value = None | str | float | bool | list[Any]
 
 
+class _Declaration:
+    """A `responseDeclaration`: its correct value and its mapping."""
+
+    def __init__(self, element: ET.Element) -> None:
+        self.base_type = element.get("baseType", "")
+        self.multiple = element.get("cardinality") == "multiple"
+        holder = element.find(f"{{{QTI_NS}}}correctResponse")
+        self.correct: Value = None
+        if holder is not None:
+            values: list[Any] = [self._convert(v.text or "") for v in holder]
+            self.correct = values if self.multiple else values[0]
+        self.mapping: dict[str, float] = {}
+        self.default = 0.0
+        mapping = element.find(f"{{{QTI_NS}}}mapping")
+        if mapping is not None:
+            self.default = float(mapping.get("defaultValue", "0"))
+            self.mapping = {
+                e.get("mapKey", ""): float(e.get("mappedValue", "0")) for e in mapping
+            }
+
+    def _convert(self, text: str) -> Any:
+        return float(text) if self.base_type in ("float", "integer") else text
+
+
 def _local(element: ET.Element) -> str:
     return element.tag.rsplit("}", 1)[-1]
 
@@ -119,37 +144,39 @@ class Evaluator:
 
     def __init__(self, xml: str) -> None:
         self.root = ET.fromstring(xml)
-        self.declaration = self._find("responseDeclaration")
-        self.correct: Value = self._values(self.declaration, "correctResponse")
-        self.mapping: dict[str, float] = {}
-        mapping = self.declaration.find(f"{{{QTI_NS}}}mapping")
-        self.default = 0.0
-        if mapping is not None:
-            self.default = float(mapping.get("defaultValue", "0"))
-            self.mapping = {
-                e.get("mapKey", ""): float(e.get("mappedValue", "0")) for e in mapping
-            }
-        self.multiple = self.declaration.get("cardinality") == "multiple"
+        #: Per response identifier: base type, correct value, mapping and its default.
+        self.declarations: dict[str, _Declaration] = {}
+        for element in self.root.findall(f"{{{QTI_NS}}}responseDeclaration"):
+            self.declarations[element.get("identifier", "")] = _Declaration(element)
+        self.defaults: dict[str, float] = {}
+        for element in self.root.findall(f"{{{QTI_NS}}}outcomeDeclaration"):
+            value = element.find(f".//{{{QTI_NS}}}value")
+            if element.get("baseType") == "float" and value is not None:
+                self.defaults[element.get("identifier", "")] = float(value.text or "0")
         self.outcomes: dict[str, Value] = {}
-        self.response: Value = None
+        self.responses: dict[str, Value] = {}
 
     def _find(self, tag: str) -> ET.Element:
         found = self.root.find(f"{{{QTI_NS}}}{tag}")
         assert found is not None, tag
         return found
 
-    def _values(self, parent: ET.Element, tag: str) -> Value:
-        holder = parent.find(f"{{{QTI_NS}}}{tag}")
-        if holder is None:
-            return None
-        values = [v.text or "" for v in holder]
-        return values if self.declaration.get("cardinality") == "multiple" else values[0]
-
     # -- public --
-    def run(self, response: Value) -> tuple[float, list[str]]:
-        """The `SCORE` and the identifiers in `FEEDBACK` for `response`."""
-        self.response = response if response != [] else None
-        self.outcomes = {"SCORE": 0.0, "FEEDBACK": None}
+    def run(self, response: Value | dict[str, Value]) -> tuple[float, list[str]]:
+        """
+        The `SCORE` and the identifiers in `FEEDBACK` for `response`: the value of
+        the only response, or a dict from response identifier to value for an
+        item with several. An empty text or list is no response (null).
+        """
+        if isinstance(response, dict):
+            given = response
+        else:
+            assert len(self.declarations) == 1, "give a response for each identifier"
+            given = {next(iter(self.declarations)): response}
+        self.responses = {
+            name: None if value in ([], "") else value for name, value in given.items()
+        }
+        self.outcomes = {"SCORE": 0.0, "FEEDBACK": None, **self.defaults}
         processing = self._find("responseProcessing")
         template = processing.get("template")
         if template is not None:
@@ -172,10 +199,12 @@ class Evaluator:
 
     # -- internals --
     def _template(self, name: str) -> None:
+        declaration = next(iter(self.declarations.values()))
+        response = next(iter(self.responses.values()))
         if name == "match_correct":
-            self.outcomes["SCORE"] = 1.0 if _equal(self.response, self.correct) else 0.0
+            self.outcomes["SCORE"] = 1.0 if _equal(response, declaration.correct) else 0.0
         elif name == "map_response":
-            self.outcomes["SCORE"] = self._map_response()
+            self.outcomes["SCORE"] = self._map_response(next(iter(self.declarations)))
         else:
             raise AssertionError(f"unknown template {name}")
 
@@ -200,12 +229,16 @@ class Evaluator:
             case other:
                 raise AssertionError(f"unknown statement {other}")
 
-    def _map_response(self) -> float:
+    def _map_response(self, identifier: str) -> float:
         # QTI 2.1 leaves `mapResponse` of a null response to the engine: read it as 0.
-        if self.response is None:
+        response = self.responses[identifier]
+        if response is None:
             return 0.0
-        values = self.response if isinstance(self.response, list) else [self.response]
-        return sum(self.mapping.get(str(v), self.default) for v in dict.fromkeys(values))
+        declaration = self.declarations[identifier]
+        values = response if isinstance(response, list) else [response]
+        return sum(
+            declaration.mapping.get(str(v), declaration.default) for v in dict.fromkeys(values)
+        )
 
     def _expr(self, element: ET.Element) -> Value:
         tag = _local(element)
@@ -221,12 +254,12 @@ class Evaluator:
                     case _:
                         return text
             case "variable":
-                identifier = element.get("identifier")
-                if identifier == "RESPONSE":
-                    return self.response
-                return self.outcomes[identifier or ""]
+                identifier = element.get("identifier", "")
+                if identifier in self.responses:
+                    return self.responses[identifier]
+                return self.outcomes[identifier]
             case "correct":
-                return self.correct
+                return self.declarations[element.get("identifier", "")].correct
             case "isNull":
                 return args[0] is None
             case "match":
@@ -258,6 +291,33 @@ class Evaluator:
                         items.append(arg)
                 return items or None
             case "mapResponse":
-                return self._map_response()
+                return self._map_response(element.get("identifier", ""))
+            case "gt" | "gte" | "lt" | "lte":
+                if None in args:
+                    return None
+                a, b = float(args[0]), float(args[1])  # type: ignore[arg-type]
+                return {"gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[tag]
+            case "equal":
+                assert element.get("toleranceMode", "exact") == "exact", "only exact is emitted"
+                return None if None in args else args[0] == args[1]
+            case "stringMatch":
+                if None in args:
+                    return None
+                a, b = str(args[0]), str(args[1])
+                assert element.get("substring") == "false"
+                if element.get("caseSensitive") == "false":
+                    a, b = a.casefold(), b.casefold()
+                return a == b
+            case "patternMatch":
+                return (
+                    None
+                    if args[0] is None
+                    else re.fullmatch(element.get("pattern", ""), str(args[0])) is not None
+                )
+            case "divide" | "product":
+                if None in args:
+                    return None
+                numbers = [float(a) for a in args]  # type: ignore[arg-type]
+                return numbers[0] / numbers[1] if tag == "divide" else math.prod(numbers)
             case other:
                 raise AssertionError(f"unknown expression {other}")

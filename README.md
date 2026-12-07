@@ -82,8 +82,8 @@ invalid document. Use `-` as the file to read from stdin (`import` also needs
 (`.mdq.md`, `.md`, `.mdq`, `.yaml`, `.yml` or `.json`) and exit 2 for any other.
 
 `import` supports `aiken`, `gift` and `moodle-xml`. `export` supports those and
-`qti-2.1` (`qti` is an alias), which exports multiple choice, multiple selection
-and true or false questions. The format is
+`qti-2.1` (`qti` is an alias), which exports multiple choice, multiple selection,
+true or false, numeric, short answer and fill-in questions. The format is
 inferred from the file extension if `--format` is not given. Run `mdq --help`
 or `mdq <command> --help` for all options.
 
@@ -198,25 +198,26 @@ exits 1. `mdq import --html markdown` selects the Markdown conversion; if
 | Code | Severity | Formats | Direction | Best-effort behavior |
 | ---- | -------- | ------- | --------- | -------------------- |
 | `score-rounded` | warning | GIFT, Moodle XML | export | A score that is not a grade Moodle accepts becomes the nearest grade (a tie goes to the one closer to 0). Covers choices, choice blanks and the shares of a multiple-selection question. |
-| `inexact-answer` | warning | GIFT, Moodle XML | export | A numeric answer with no exact float (`1/3`) and no tolerance is written as the nearest float. |
-| `manual-grading-dropped` | warning | GIFT, Moodle XML | export | A short answer (or blank) that leaves a response to the instructor is exported with its literal answers: a response that matches none gets 0. |
-| `regex-dropped` | warning | GIFT, Moodle XML | export | A regex pattern of `accept` or `reject` is dropped with its feedback. |
-| `no-accept` | error | GIFT, Moodle XML | export | A short answer with no literal `accept` answer: no response could be correct. |
+| `inexact-answer` | warning | GIFT, Moodle XML, QTI 2.1 | export | A numeric answer with no exact float (`1/3`) and no tolerance is written as the nearest float. QTI 2.1 also reports a fraction domain (the box takes a decimal), an answer with more digits than a float holds, and a short answer literal that MDQ matches inexactly beyond the case (compatibility forms, typographic quotes and dashes, invisible characters). |
+| `manual-grading-dropped` | warning | GIFT, Moodle XML, QTI 2.1 | export | A short answer (or blank) that leaves a response to the instructor is exported with its literal answers: a response that matches none gets 0. |
+| `regex-dropped` | warning | GIFT, Moodle XML, QTI 2.1 | export | A regex pattern of `accept` or `reject` is dropped with its feedback. QTI 2.1 keeps a regex that XML Schema can express (`patternMatch`) and drops one with the `n` flag, a word boundary, a lookahead or an anchor in the middle. |
+| `no-accept` | error | GIFT, Moodle XML, QTI 2.1 | export | A short answer with no literal `accept` answer: no response could be correct. |
 | `general-feedback-dropped` | warning | GIFT, Moodle XML | export | `meta.generalFeedback` that is not a visible string is dropped. In a GIFT essay with an `answerKey`, `meta.generalFeedback` is dropped (GIFT has one `####`). |
 | `unsupported-type` | error | all | export, import | The format has no such question type (GIFT: multiple selection, ordering; Moodle XML: ordering and any `type` MDQ cannot read, such as matching; Aiken: all but multiple choice). |
 | `too-many-choices` | error | Aiken | export | More than 26 choices. |
 | `multiple-blanks` | error | GIFT | export | A fill-in question with a number of blanks other than 1: GIFT has one answer body. |
-| `blank-marker-mismatch` | error | GIFT, Moodle XML | export | The blanks and the markers of the stem disagree. A guard: a valid model never does it. |
+| `blank-marker-mismatch` | error | GIFT, Moodle XML, QTI 2.1 | export | The blanks and the markers of the stem disagree. A guard: a valid model never does it. QTI 2.1 also reports a blank inside `<code>`, `<a>` or `<pre>`, where QTI has no interaction. |
 | `no-full-credit` | error | Moodle XML, GIFT, cloze | export, import | Export: a cloze blank with no answer worth 100% (Moodle rejects it). Import: a numeric answer with no positive credit. |
 | `cloze-text-changed` | warning | Moodle XML | export | In a cloze choice or feedback, `~` and a backslash before `~`, `}`, `#` or at the end are written as the character references `&#126;` and `&#92;`. |
 | `invalid-xml-character` | error | Moodle XML | export | The text has a character that XML 1.0 cannot hold, such as a form feed. Dropping it would change an answer or a stem, so the export stops. |
 | `grading-changed` | warning | Moodle XML | export, import | Moodle grades a multiple-selection question by its own scheme (1/n for each correct choice ticked, -1/m for a wrong one, never below 0). The mapping `correct` = positive fraction is kept. One per question. |
-| `diacritics-not-folded` | warning | GIFT, Moodle XML | export | An inexact literal with a diacritic: Moodle compares diacritics, MDQ folds them by default. |
+| `diacritics-not-folded` | warning | GIFT, Moodle XML, QTI 2.1 | export | An inexact literal with a diacritic: Moodle compares diacritics, MDQ folds them by default. |
 | `line-breaks-dropped` | warning | Aiken | export | A line break inside a choice is written as a space. |
 | `indentation-lost` | warning | GIFT | export | A text has a line, other than the first, that starts with a space or tab. Moodle trims every line. |
 | `field-dropped` | warning | all | export, import | A field with a value that changes what the student sees or how the response is graded has no place in the target (`tags`, `weight`, `shuffle`, `grading`, `domain`, `decimalPlaces`, `preAccept`, and so on, by format), or an import drops a Moodle element (`<correctfeedback>`, `<hint>`) or a field of a later statement of a true or false group. One per field. |
 | `metadata-dropped` | info | all | export | `id`, `comment`, `author`, `uuid`, `locale` or a `meta` key other than `generalFeedback` is dropped. QTI 2.1 uses `id` and `locale`, and drops `tags` too. |
-| `html-dropped` | warning | QTI 2.1 | export | An HTML element or attribute in the text that is outside the QTI 2.1 content model (`<details>`, `<s>`, `style`) is dropped and its text kept. |
+| `html-dropped` | warning | QTI 2.1 | export | An HTML element or attribute in the text that is outside the QTI 2.1 content model (`<details>`, `<s>`, `style`) is dropped and its text kept. The same for the markup of a choice of a fill-in blank, which QTI holds as text only. |
+| `unit-not-graded` | warning | QTI 2.1 | export | The `unit` of a numeric question or blank is written as text after the box. QTI does not read it: a response with a unit is not a number there. |
 | `resource-not-packaged` | warning | QTI 2.1 | export | An image with a local path in a single item: the file is not in the XML, and `src` stays as written. |
 | `partial-credit-dropped` | warning | all | export, import | Import: a short-answer entry with partial or negative credit is a `reject` answer; a numeric one is dropped, and without a 100% answer the best positive one is the answer. Aiken export: the first choice with the highest score is the only correct one. |
 | `answer-dropped` | warning | GIFT, Moodle XML | import, export | Import: a 0% numeric answer, a second 100% one or a `*` at 100% is dropped. Export: a short-answer literal of a cloze blank that has no cloze form (`~`, a backslash before `~`, `}`, `#` or at the end) is dropped. |

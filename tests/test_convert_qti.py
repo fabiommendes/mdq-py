@@ -44,7 +44,7 @@ from mdq.models import Exam, Question
 runner = CliRunner()
 SNAPSHOT = Path(__file__).parent / "snapshots" / "convert" / "qti-2.1.json"
 UPDATE = os.environ.get("MDQ_UPDATE_SNAPSHOTS") == "1"
-QTI_TYPES = {"multiple-choice", "multiple-selection", "true-false"}
+QTI_TYPES = {"multiple-choice", "multiple-selection", "true-false", "numeric", "short-answer", "fill-in"}
 
 
 def _question(**fields: Any) -> Question:
@@ -436,6 +436,17 @@ EXPECTED_ERRORS = {
     # U+000B is not an XML 1.0 character.
     "valid/multiple-choice/line-separators-in-choice-text.yaml": "invalid-xml-character",
 }
+#: A short answer or a blank with no `accept` pattern that QTI can express: no response could be
+#: correct. The patterns are a manual question, a reject list only, or a regex with the `n` flag.
+_NO_ACCEPT = """
+fill-in/open-blank-between-definitions fill-in/open-blank fill-in/reject-only-blank
+fill-in/short-answer-blank-lints fill-in/short-answer-blank-unmatchable-regex-escape
+short-answer/accept-regex-flags short-answer/accept-tag-without-pattern
+short-answer/bare-accept-with-reject short-answer/bare-tag-detached-list-epilogue
+short-answer/manual short-answer/no-correct-answer short-answer/reject-block-only
+short-answer/reject-only short-answer/unmatchable-regex-escape
+""".split()
+EXPECTED_ERRORS |= {f"valid/{name}.yaml": "no-accept" for name in _NO_ACCEPT}
 
 
 def test_the_corpus_has_each_type() -> None:
@@ -447,7 +458,9 @@ def test_every_valid_question_exports_and_validates(name: str, question: Questio
     converted = dump_question(question, format="qti-2.1")
     if name in EXPECTED_ERRORS:
         assert converted.value is None
-        assert [d.code for d in converted.diagnostics] == [EXPECTED_ERRORS[name]]
+        assert [d.code for d in converted.diagnostics if d.severity == "error"] == [
+            EXPECTED_ERRORS[name]
+        ]
         return
     assert converted.value is not None, converted.diagnostics
     assert [d for d in converted.diagnostics if d.severity == "error"] == []

@@ -19,20 +19,44 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import ClassVar, Final
 
 from ..models import (
+    FillInQuestion,
     MultipleChoiceQuestion,
     MultipleSelectionQuestion,
+    NumericQuestion,
     Question,
+    ShortAnswerQuestion,
     TrueFalseQuestion,
 )
 from ..types import QuestionType
 from ._base import ConversionBase, Report
 from ._common import format_num
-from ._moodle import exported_general_feedback, report_dropped_fields
-from ._qti_xhtml import QTI_NS, XML_LANG, XhtmlWriter, local_name, qname
+from ._moodle import exported_general_feedback, report_dropped_fields, require_automatic
+from ._qti_parts import (
+    Identifiers,
+    _bool,
+    _call,
+    _el,
+    _Feedback,
+    _identifier,
+    _if_else,
+    _Item,
+    _map_response,
+    _mapping,
+    _number,
+    _pair,
+    _Parts,
+    _response_declaration,
+    _set,
+    _simple_choice,
+    _variable,
+    ncname,
+)
+from ._qti_answers import numeric_box, text_box
+from ._qti_fill_in import fill_in_parts
+from ._qti_xhtml import QTI_NS, XML_LANG, XhtmlWriter, local_name
 
 __all__ = ["Qti21", "encode_item", "item_identifier", "render_item"]
 
@@ -61,7 +85,8 @@ _STRUCTURAL = frozenset(
     assessmentItem responseDeclaration correctResponse mapping outcomeDeclaration
     defaultValue itemBody choiceInteraction matchInteraction simpleMatchSet
     responseProcessing responseCondition responseIf responseElseIf responseElse setOutcomeValue
-    and or not isNull match member sum multiple modalFeedback
+    and or not isNull match member sum multiple modalFeedback equal gt gte lt lte
+    stringMatch patternMatch divide product
     """.split()
 )
 
@@ -73,7 +98,7 @@ class Qti21(ConversionBase[ET.Element]):
     imports: ClassVar[bool] = False
     exports: ClassVar[bool] = True
     supports: ClassVar[frozenset[QuestionType]] = frozenset(
-        {"multiple-choice", "multiple-selection", "true-false"}
+        {"multiple-choice", "multiple-selection", "true-false", "numeric", "short-answer", "fill-in"}
     )
 
     def from_mdq(self, question: Question, report: Report, /) -> ET.Element:
@@ -83,145 +108,10 @@ class Qti21(ConversionBase[ET.Element]):
         return render_item(external)
 
 
-def ncname(value: str, prefix: str) -> str:
-    """
-    An XML `NCName` made from `value`: each character that an `NCName` cannot
-    have becomes `-`, and `prefix` goes first if the result does not start with
-    a letter or `_`.
-    """
-    text = "".join(c if c.isalpha() or c.isdecimal() or c in "._-" else "-" for c in value)
-    if not text or not (text[0].isalpha() or text[0] == "_"):
-        text = prefix + text
-    return text
-
-
-class Identifiers:
-    """Hands out `NCName` identifiers that are unique in an item."""
-
-    def __init__(self, reserved: tuple[str, ...] = ()) -> None:
-        self._used = set(reserved)
-
-    def new(self, value: str, prefix: str) -> str:
-        """An identifier for `value`, with `-2`, `-3`... added if it is taken."""
-        base = ncname(value, prefix)
-        candidate, number = base, 2
-        while candidate in self._used:
-            candidate = f"{base}-{number}"
-            number += 1
-        self._used.add(candidate)
-        return candidate
-
 
 def item_identifier(question: Question) -> str:
     """The `identifier` of the item of `question`: its `id`, or its `uuid`, made an `NCName`."""
     return ncname(question.id or question.uuid or "item", "q-")
-
-
-# ---------------------------------------------------------------------
-# XML helpers
-# ---------------------------------------------------------------------
-def _el(parent: ET.Element | None, tag: str, text: str | None = None, **attrs: str) -> ET.Element:
-    """A QTI element, appended to `parent` if there is one."""
-    if parent is None:
-        element = ET.Element(qname(tag), attrs)
-    else:
-        element = ET.SubElement(parent, qname(tag), attrs)
-    if text is not None:
-        element.text = text
-    return element
-
-
-def _base(value: str, base_type: str = "float") -> ET.Element:
-    return _el(None, "baseValue", value, baseType=base_type)
-
-
-def _number(value: float) -> ET.Element:
-    return _base(format_num(value))
-
-
-def _identifier(value: str) -> ET.Element:
-    return _base(value, "identifier")
-
-
-def _pair(value: str) -> ET.Element:
-    return _base(value, "directedPair")
-
-
-def _variable(name: str = "RESPONSE") -> ET.Element:
-    return _el(None, "variable", identifier=name)
-
-
-def _call(tag: str, *operands: ET.Element, **attrs: str) -> ET.Element:
-    element = _el(None, tag, **attrs)
-    element.extend(operands)
-    return element
-
-
-def _set(outcome: str, expression: ET.Element) -> ET.Element:
-    return _call("setOutcomeValue", expression, identifier=outcome)
-
-
-def _if_else(
-    condition: ET.Element, then: list[ET.Element], otherwise: list[ET.Element]
-) -> ET.Element:
-    """A `responseCondition` with a `responseIf` and, if `otherwise`, a `responseElse`."""
-    element = _el(None, "responseCondition")
-    _el(element, "responseIf").extend([condition, *then])
-    if otherwise:
-        _el(element, "responseElse").extend(otherwise)
-    return element
-
-
-def _map_response() -> ET.Element:
-    return _el(None, "mapResponse", identifier="RESPONSE")
-
-
-# ---------------------------------------------------------------------
-# What a type gives to the item
-# ---------------------------------------------------------------------
-@dataclass
-class _Feedback:
-    """A feedback text, shown when `condition` holds."""
-
-    identifier: str
-    text: str
-    path: tuple[str | int, ...]
-    #: `None` for a feedback that is always shown.
-    condition: ET.Element | None
-
-
-@dataclass
-class _Parts:
-    """What a question type gives to the item."""
-
-    response: ET.Element
-    interaction: ET.Element
-    #: The standard template that gives the same score as `score`, if any.
-    template: str | None
-    #: The statements of the response processing that set `SCORE`.
-    score: list[ET.Element]
-    feedback: list[_Feedback] = field(default_factory=list)
-
-
-def _response_declaration(
-    cardinality: str, base_type: str, correct: list[str], mapping: ET.Element | None
-) -> ET.Element:
-    element = _el(None, "responseDeclaration", identifier="RESPONSE",
-                  cardinality=cardinality, baseType=base_type)  # fmt: skip
-    if correct:
-        holder = _el(element, "correctResponse")
-        for value in correct:
-            _el(holder, "value", value)
-    if mapping is not None:
-        element.append(mapping)
-    return element
-
-
-def _mapping(entries: list[tuple[str, float]]) -> ET.Element:
-    mapping = _el(None, "mapping", defaultValue="0")
-    for key, value in entries:
-        _el(mapping, "mapEntry", mapKey=key, mappedValue=format_num(value))
-    return mapping
 
 
 def _multiple_choice(question: MultipleChoiceQuestion, ids: Identifiers, item: _Item) -> _Parts:
@@ -254,7 +144,7 @@ def _multiple_choice(question: MultipleChoiceQuestion, ids: Identifiers, item: _
             [_set("SCORE", _map_response())],
         )
     ]
-    return _Parts(response, interaction, MAP_RESPONSE, score, feedback)
+    return _Parts([response], interaction, MAP_RESPONSE, score, feedback)
 
 
 def _multiple_selection(
@@ -314,7 +204,7 @@ def _multiple_selection(
                     condition,
                 )
             )
-    return _Parts(response, interaction, template, score, feedback)
+    return _Parts([response], interaction, template, score, feedback)
 
 
 def _true_false(question: TrueFalseQuestion, ids: Identifiers, item: _Item) -> _Parts:
@@ -387,34 +277,61 @@ def _true_false(question: TrueFalseQuestion, ids: Identifiers, item: _Item) -> _
     for identifier, label in zip((true_id, false_id), labels):
         _el(targets, "simpleAssociableChoice", label, identifier=identifier, fixed="true",
             matchMax=str(n))  # fmt: skip
-    return _Parts(response, interaction, template, score, feedback)
+    return _Parts([response], interaction, template, score, feedback)
 
 
-def _bool(value: bool) -> str:
-    return "true" if value else "false"
+def _numeric(question: NumericQuestion, ids: Identifiers, item: _Item, report: Report) -> _Parts:
+    weight = question.weight
+    box = numeric_box(question, "RESPONSE", report)
+    interaction = _el(None, "p")
+    interaction.append(box.interaction)
+    if question.unit is not None:
+        box.interaction.tail = " " + question.unit
+    score = [
+        _if_else(
+            _call("and", _call("not", _call("isNull", _variable())), box.accepted()),
+            [_set("SCORE", _number(weight))],
+            [_set("SCORE", _number(0))],
+        )
+    ]
+    feedback = []
+    if question.incorrect_feedback is not None:
+        feedback.append(
+            _Feedback(
+                ids.new("fb-incorrect", "fb-"),
+                question.incorrect_feedback,
+                ("incorrectFeedback",),
+                box.incorrect(),
+            )
+        )
+    template = MATCH_CORRECT if box.template_exact and weight == 1 else None
+    return _Parts([box.declaration], interaction, template, score, feedback)
 
 
-def _simple_choice(
-    parent: ET.Element,
-    tag: str,
-    identifier: str,
-    text: str,
-    item: _Item,
-    index: int,
-    **attrs: str,
-) -> None:
-    choice = _el(parent, tag, identifier=identifier, **attrs)
-    item.writer.append(choice, text, ("choices", index, "text"), inline=True)
-
-
-# ---------------------------------------------------------------------
-# The item
-# ---------------------------------------------------------------------
-@dataclass
-class _Item:
-    """What the encoding of one item needs."""
-
-    writer: XhtmlWriter
+def _short_answer(
+    question: ShortAnswerQuestion, ids: Identifiers, item: _Item, report: Report
+) -> _Parts:
+    require_automatic(question.automation, report)
+    box = text_box(
+        accept=question.accept,
+        reject=question.reject,
+        incorrect_feedback=question.incorrect_feedback,
+        diacritics=question.diacritics,
+        unmatched=question.effective_unmatched,
+        response_id="RESPONSE",
+        ids=ids,
+        report=report,
+    )
+    score = [
+        _if_else(
+            _call("and", _call("not", _call("isNull", _variable())), box.accepted()),
+            [_set("SCORE", _number(question.weight))],
+            [_set("SCORE", _number(0))],
+        )
+    ]
+    interaction = _el(None, "p")
+    interaction.append(box.interaction)
+    return _Parts([box.declaration], interaction, None, score, box.feedback)
 
 
 def encode_item(
@@ -447,6 +364,12 @@ def encode_item(
         parts = _multiple_selection(question, ids, item)
     elif isinstance(question, TrueFalseQuestion):
         parts = _true_false(question, ids, item)
+    elif isinstance(question, NumericQuestion):
+        parts = _numeric(question, ids, item, report)
+    elif isinstance(question, ShortAnswerQuestion):
+        parts = _short_answer(question, ids, item, report)
+    elif isinstance(question, FillInQuestion):
+        parts = fill_in_parts(question, ids, item, report)
     else:
         report.error("unsupported-type", f"'qti-2.1' does not support {question.type!r} questions")
 
@@ -466,14 +389,20 @@ def encode_item(
             _Feedback(ids.new("general-feedback", "fb-"), general, ("meta", "generalFeedback"), None)
         )
 
-    root.append(parts.response)
+    root.extend(parts.responses)
     _outcome(root, "SCORE", "float", default="0", normalMaximum=format_num(question.weight))
+    for identifier in parts.outcomes:
+        _outcome(root, identifier, "float", default="0")
     _outcome(root, "MAXSCORE", "float", default=format_num(question.weight))
     _outcome(root, "FEEDBACK", "identifier", cardinality="multiple")
 
     body = _el(root, "itemBody")
-    writer.append(body, question.stem, ("stem",))
-    body.append(parts.interaction)
+    if parts.write_stem is not None:
+        parts.write_stem(body)
+    else:
+        writer.append(body, question.stem, ("stem",))
+    if parts.interaction is not None:
+        body.append(parts.interaction)
     if question.epilogue:
         writer.append(body, question.epilogue, ("epilogue",))
 
@@ -517,7 +446,7 @@ def _outcome(
 
 
 #: The fields QTI has no place for in a single item.
-_DROPPED_FIELDS = frozenset({"comment", "author", "uuid", "attachments"})
+_DROPPED_FIELDS = frozenset({"comment", "author", "uuid", "attachments", "pre_accept", "pre_reject"})
 
 
 def _report_dropped(question: Question, report: Report) -> None:
