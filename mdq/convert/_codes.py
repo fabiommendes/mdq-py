@@ -36,6 +36,7 @@ CONVERTER_CODES: dict[str, Severity] = {
     "metadata-dropped": "info",
     "html-dropped": "warning",
     "resource-not-packaged": "warning",
+    "resource-missing": "warning",
     "unit-not-graded": "warning",
     "automation-dropped": "warning",
     # Export and import.

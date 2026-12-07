@@ -272,14 +272,16 @@ class XhtmlWriter:
     """
     Writes Markdown as QTI XHTML into elements, reporting what QTI cannot hold.
 
-    `rewrite_src` receives the `src` of each image and returns the one to
-    write. A packager gives it to copy a local file into the package and
-    point to its place there. Without it, every image keeps its `src`, and a
+    `rewrite_src` receives the `src` of each image and its path in the
+    question, and returns the `src` to write. A packager gives it to copy a
+    local file into the package and point to its place there. Without it, every image keeps its `src`, and a
     local one is reported (`resource-not-packaged`).
     """
 
     def __init__(
-        self, report: Report, rewrite_src: Callable[[str], str] | None = None
+        self,
+        report: Report,
+        rewrite_src: Callable[[str, tuple[str | int, ...]], str] | None = None,
     ) -> None:
         self.report = report
         self.rewrite_src = rewrite_src
@@ -318,7 +320,7 @@ class XhtmlWriter:
 
         def image(src: str) -> str:
             if self.rewrite_src is not None:
-                return self.rewrite_src(src)
+                return self.rewrite_src(src, path)
             if is_local_reference(src):
                 self.report.warning(
                     "resource-not-packaged",

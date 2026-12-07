@@ -5,6 +5,7 @@ external question format.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal, cast
 
@@ -12,7 +13,15 @@ import typer
 
 from .._diagnostics import Diagnostic
 from .._loading import InvalidDocument, parse
-from ..convert import EXPORT_FORMATS, FORMATS, IMPORT_FORMATS, dump_question, load_question
+from ..convert import (
+    EXPORT_FORMATS,
+    FORMATS,
+    IMPORT_FORMATS,
+    PACKAGE_FORMATS,
+    dump_package,
+    dump_question,
+    load_question,
+)
 from ..convert._base import FORMAT_ALIASES, canonical_format
 from ._app import app
 from ._io import (
@@ -20,6 +29,7 @@ from ._io import (
     display_name,
     fail,
     invalid_document,
+    is_stdin,
     read_source,
     read_text,
     reading,
@@ -96,11 +106,13 @@ def import_(
 
 @app.command()
 def export(
-    file: Path = typer.Argument(
+    files: list[Path] = typer.Argument(
         ...,
+        metavar="FILE...",
         help=(
-            "Path to an MDQ question document (.mdq.md, .md, .mdq, .yaml, "
-            ".yml, or .json), or - for stdin."
+            "Paths to MDQ question documents (.mdq.md, .md, .mdq, .yaml, "
+            ".yml, or .json), or - for stdin. Several files need a format "
+            f"with packages ({', '.join(PACKAGE_FORMATS)}) and -o."
         ),
     ),
     output: Annotated[
@@ -108,7 +120,10 @@ def export(
         typer.Option(
             "-o",
             "--output",
-            help="Where to write the exported document (default: print to stdout).",
+            help=(
+                "Where to write the exported document (default: print to stdout). "
+                "A .zip file is a package: it infers the format qti-2.1."
+            ),
         ),
     ] = None,
     format: str | None = typer.Option(
@@ -116,7 +131,8 @@ def export(
         "--format",
         help=(
             f"External format to export to ({', '.join(EXPORT_FORMATS)}; "
-            "default: inferred from -o's extension, falling back to 'aiken')."
+            "default: inferred from -o's extension, falling back to 'aiken', "
+            "or to 'qti-2.1' for several files)."
         ),
     ),
     strict: bool = typer.Option(
@@ -127,27 +143,71 @@ def export(
     ),
 ) -> None:
     """
-    Export an MDQ question document to an external format.
+    Export MDQ question documents to an external format.
+
+    A package (a zip with the questions and the files they use) is written for
+    several files, or for one file with `-o` to a .zip file.
     """
 
+    fallback = PACKAGE_FORMATS[0] if len(files) > 1 else "aiken"
     fmt = _check_format(
-        format or (output and _format_from_suffix(output)) or "aiken", "", EXPORT_FORMATS
+        format or (output and _export_format_from_suffix(output)) or fallback, "", EXPORT_FORMATS
     )
-    source = read_source(file)
-    try:
-        with reading(file):
-            question = parse(source, kind="question", ids="fill")
-    except InvalidDocument as exc:
-        invalid_document(exc)
+    package = len(files) > 1 or (
+        fmt in PACKAGE_FORMATS and output is not None and output.suffix.lower() == ".zip"
+    )
+    if package:
+        if fmt not in PACKAGE_FORMATS:
+            fail(
+                f"Format {fmt} has no package, so it cannot export {len(files)} files "
+                f"(expected one of {', '.join(PACKAGE_FORMATS)})"
+            )
+        if output is None:
+            fail("A package is a binary file: pass -o with the path of a .zip file")
+
+    questions = []
+    for file in files:
+        source = read_source(file)
+        try:
+            with reading(file):
+                questions.append(parse(source, kind="question", ids="fill"))
+        except InvalidDocument as exc:
+            invalid_document(exc)
+
+    if package:
+        assert output is not None
+        base_dirs = [Path.cwd() if is_stdin(f) else f.parent for f in files]
+        try:
+            packaged = dump_package(questions, format=fmt, base_dir=base_dirs)
+        except (ValueError, NotImplementedError) as exc:
+            fail(str(exc), EXIT_INVALID)
+        # The path of a diagnostic starts with the index of its question: say the file.
+        diagnostics = [
+            replace(d, path=_without_index(d.path, files))
+            for d in packaged.diagnostics
+        ]
+        _report(diagnostics, strict, verbose)
+        assert packaged.value is not None
+        with writing(output):
+            output.write_bytes(packaged.value)
+        typer.echo(f"wrote {output}")
+        return
 
     try:
-        converted = dump_question(question, format=fmt)
+        converted = dump_question(questions[0], format=fmt)
     except (ValueError, NotImplementedError) as exc:
         fail(str(exc), EXIT_INVALID)
 
     _report(converted.diagnostics, strict, verbose)
     assert converted.value is not None
     _write_output(converted.value, output)
+
+
+def _without_index(path: tuple[str | int, ...], files: list[Path]) -> tuple[str | int, ...]:
+    """`path` with the index of its question replaced by the file name, if there are several."""
+    index, rest = path[0], path[1:]
+    assert isinstance(index, int)
+    return (display_name(files[index]), *rest) if len(files) > 1 else rest
 
 
 def _report(diagnostics: list[Diagnostic], strict: bool, verbose: bool) -> None:
@@ -178,6 +238,13 @@ def _format_from_suffix(file: Path) -> str | None:
     if not suffix:
         return None
     return FORMAT_SUFFIX_ALIASES.get(suffix, suffix)
+
+
+def _export_format_from_suffix(file: Path) -> str | None:
+    """`_format_from_suffix`, and `.zip` is a package of QTI 2.1."""
+    if file.suffix.lower() == ".zip":
+        return "qti-2.1"
+    return _format_from_suffix(file)
 
 
 def _check_format(fmt: str | None, missing_message: str, allowed: tuple[str, ...]) -> str:

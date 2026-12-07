@@ -69,7 +69,9 @@ def _download() -> Path:
     return patched
 
 
+CP_SOURCE = "https://www.imsglobal.org/xsd/imscp_v1p1.xsd"
 _schema: Any = None
+_cp_schema: Any = None
 
 
 def qti_schema() -> Any:
@@ -91,6 +93,43 @@ def validation_errors(xml: str) -> list[str]:
 
     schema = qti_schema()
     document = etree.fromstring(xml.encode("utf-8"))
+    if schema.validate(document):
+        return []
+    return [f"line {e.line}: {e.message}" for e in schema.error_log]
+
+
+def cp_schema() -> Any:
+    """
+    The `lxml` XML schema of IMS Content Packaging 1.1, or skip the test if it
+    cannot be had. It is in the cache of the QTI schema. The `metadata` of the
+    manifest holds any namespace, so the LOM inside is not validated.
+    """
+    global _cp_schema
+    if _cp_schema is None:
+        etree = pytest.importorskip("lxml.etree")
+        try:
+            qti_schema()  # downloads xml.xsd
+            target = CACHE / "imscp_v1p1.xsd"
+            if not target.exists():
+                with urllib.request.urlopen(CP_SOURCE, timeout=60) as response:  # noqa: S310
+                    target.write_bytes(response.read())
+        except OSError as exc:
+            pytest.skip(f"cannot download the IMS CP 1.1 XSD: {exc}")
+        text = target.read_text(encoding="utf-8").replace(
+            "http://www.w3.org/2001/xml.xsd", "xml.xsd"
+        )
+        patched = CACHE / "imscp-patched.xsd"
+        patched.write_text(text, encoding="utf-8")
+        _cp_schema = etree.XMLSchema(etree.parse(str(patched)))
+    return _cp_schema
+
+
+def manifest_errors(xml: str | bytes) -> list[str]:
+    """The XSD errors of the `imsmanifest.xml` in `xml`: empty if it is valid."""
+    from lxml import etree
+
+    schema = cp_schema()
+    document = etree.fromstring(xml.encode("utf-8") if isinstance(xml, str) else xml)
     if schema.validate(document):
         return []
     return [f"line {e.line}: {e.message}" for e in schema.error_log]

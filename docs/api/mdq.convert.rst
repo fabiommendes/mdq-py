@@ -11,6 +11,10 @@ mdq.convert
 
 .. autofunction:: mdq.convert.dump_question
 
+.. autofunction:: mdq.convert.export_package
+
+.. autofunction:: mdq.convert.dump_package
+
 .. autoclass:: mdq.convert.Converted
    :members:
    :member-order: bysource
@@ -20,5 +24,7 @@ mdq.convert
 .. autodata:: mdq.convert.IMPORT_FORMATS
 
 .. autodata:: mdq.convert.EXPORT_FORMATS
+
+.. autodata:: mdq.convert.PACKAGE_FORMATS
 
 .. autodata:: mdq.convert.CONVERTER_CODES

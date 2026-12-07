@@ -10,11 +10,13 @@ importing `mdq.convert` does not load every converter.
 
 from __future__ import annotations
 
+import os
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar, Literal, NoReturn
 
 from pydantic import ValidationError
@@ -32,6 +34,9 @@ IMPORT_FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml")
 
 #: Every format `mdq.convert` can export to.
 EXPORT_FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml", "qti-2.1")
+
+#: Every format that `dump_package` and `export_package` write: those with a package.
+PACKAGE_FORMATS: tuple[Format, ...] = ("qti-2.1",)
 
 #: Every format `mdq.convert` knows: the union of `IMPORT_FORMATS` and `EXPORT_FORMATS`.
 FORMATS: tuple[Format, ...] = ("aiken", "gift", "moodle-xml", "qti-2.1")
@@ -440,3 +445,93 @@ def export_question(question: Question, /, *, format: str, strict: bool = False)
     result, cause = _dump(question, format)
     text: str = _unwrap(result, cause, strict)
     return text
+
+
+def dump_package(
+    questions: Sequence[Question],
+    /,
+    *,
+    format: str,
+    base_dir: str | os.PathLike[str] | Sequence[str | os.PathLike[str] | None] | None = None,
+) -> Converted[bytes]:
+    """
+    Convert mdq questions to the package of a format (a zip), with the diagnostics.
+
+    A package has one item for each question, in order, and the files the
+    questions use: a local image of the text and an attachment (`resource-missing`
+    if the file is not there, is not readable or is outside its base
+    directory). It never raises for a problem in a question. An error in any
+    question, such as an unsupported type, gives no package (`value` is `None`),
+    and the diagnostics of every question are there. The path of each
+    diagnostic starts with the index of its question in `questions`.
+
+    The zip is deterministic: the same questions and files give the same bytes.
+
+    Args:
+        questions: The questions to convert. At least one.
+        format: The package format, one of `PACKAGE_FORMATS` (`"qti-2.1"`).
+        base_dir: The directory that the local paths of the questions are
+            relative to: the directory of their source file. One directory for
+            every question, or a sequence with one for each question. The
+            current directory if `None` (or a `None` in the sequence).
+
+    Raises:
+        ValueError: `format` is not one of `PACKAGE_FORMATS`, there is no
+            question, or `base_dir` is a sequence with another length than
+            `questions`.
+    """
+    return _dump_package(questions, format, base_dir)
+
+
+def _dump_package(
+    questions: Sequence[Question],
+    format: str,
+    base_dir: str | os.PathLike[str] | Sequence[str | os.PathLike[str] | None] | None,
+) -> Converted[bytes]:
+    canonical = canonical_format(format)
+    if canonical not in PACKAGE_FORMATS:
+        raise ValueError(
+            f"{format!r} has no package (expected one of {', '.join(PACKAGE_FORMATS)})"
+        )
+    if not questions:
+        raise ValueError("a package needs at least one question")
+    if base_dir is None or isinstance(base_dir, (str, os.PathLike)):
+        dirs: list[str | os.PathLike[str] | None] = [base_dir] * len(questions)
+    else:
+        dirs = list(base_dir)
+        if len(dirs) != len(questions):
+            raise ValueError(
+                f"base_dir has {len(dirs)} directories for {len(questions)} questions"
+            )
+    from ._qti_package import build_package
+
+    report = Report(load_converter(canonical).name)
+    data = build_package(questions, [Path(d if d is not None else ".") for d in dirs], report)
+    return Converted(data, report.diagnostics)
+
+
+def export_package(
+    questions: Sequence[Question],
+    /,
+    *,
+    format: str,
+    strict: bool = False,
+    base_dir: str | os.PathLike[str] | Sequence[str | os.PathLike[str] | None] | None = None,
+) -> bytes:
+    """
+    Convert mdq questions to the package of a format (a zip): see `dump_package`.
+
+    Each warning is emitted with `warnings.warn` as a `ConversionWarning`.
+
+    Args:
+        questions: The questions to convert. At least one.
+        format: The package format, one of `PACKAGE_FORMATS` (`"qti-2.1"`).
+        strict: Raise on a warning too.
+        base_dir: See `dump_package`.
+
+    Raises:
+        ConversionError: a question cannot be converted; or, if `strict`, a warning.
+        ValueError: see `dump_package`.
+    """
+    data: bytes = _unwrap(_dump_package(questions, format, base_dir), None, strict)
+    return data

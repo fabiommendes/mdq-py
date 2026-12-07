@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import ClassVar, Final
 
 from ..models import (
@@ -349,7 +349,9 @@ def encode_item(
     report: Report,
     *,
     identifier: str | None = None,
-    rewrite_src: Callable[[str], str] | None = None,
+    rewrite_src: Callable[[str, tuple[str | int, ...]], str] | None = None,
+    in_package: bool = False,
+    attachment_links: Sequence[tuple[str, str]] = (),
 ) -> ET.Element:
     """
     The `assessmentItem` element of `question`.
@@ -359,6 +361,10 @@ def encode_item(
         report: Where to report what QTI cannot hold.
         identifier: The `identifier` of the item. `item_identifier(question)` by default.
         rewrite_src: See `XhtmlWriter`.
+        in_package: The item goes in a package: the manifest holds the `tags`
+            and the `author`, and `attachment_links` holds the attachments.
+        attachment_links: The `href` and the text of a link to each attachment,
+            for the list at the end of the `itemBody`.
 
     Raises:
         ConversionError: the type is not supported (`unsupported-type`).
@@ -391,7 +397,7 @@ def encode_item(
     else:
         report.error("unsupported-type", f"'qti-2.1' does not support {question.type!r} questions")
 
-    _report_dropped(question, report)
+    _report_dropped(question, report, in_package)
     identifier = identifier or item_identifier(question)
     root = _el(None, "assessmentItem", identifier=identifier,
                title=question.title or question.id or identifier,
@@ -426,6 +432,10 @@ def encode_item(
 
     if parts.rubric is not None:
         body.append(parts.rubric)
+    if attachment_links:
+        links = _el(body, "ul", **{"class": "attachments"})
+        for href, text in attachment_links:
+            _el(_el(links, "li"), "a", text, href=href)
 
     statements = list(parts.score)
     for entry in feedback:
@@ -469,9 +479,10 @@ def _outcome(
 _DROPPED_FIELDS = frozenset({"comment", "author", "uuid", "attachments", "pre_accept", "pre_reject"})
 
 
-def _report_dropped(question: Question, report: Report) -> None:
-    report_dropped_fields(question, report, _DROPPED_FIELDS)
-    if question.tags:
+def _report_dropped(question: Question, report: Report, in_package: bool) -> None:
+    fields = _DROPPED_FIELDS - {"author", "attachments"} if in_package else _DROPPED_FIELDS
+    report_dropped_fields(question, report, fields)
+    if question.tags and not in_package:
         report.info(
             "metadata-dropped",
             f"{report.format} has no place for `tags` in a single item: they are dropped",

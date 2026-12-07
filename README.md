@@ -58,6 +58,7 @@ mdq show exam.mdq.md --no-answer-key  # preview it as a student sees it
 mdq export question.mdq.md --format gift
 mdq export question.mdq.md --format gift --strict   # a warning is an error
 mdq export question.mdq.md --format gift -v         # also the info diagnostics
+mdq export q1.mdq.md q2.mdq.md -o bank.zip   # a QTI 2.1 package (zip)
 mdq import question.gift -o question.mdq.md
 mdq import question.xml --html markdown             # needs mdq[html]
 ```
@@ -85,7 +86,15 @@ invalid document. Use `-` as the file to read from stdin (`import` also needs
 `qti-2.1` (`qti` is an alias), which exports every question type: multiple choice, multiple selection,
 true or false, numeric, short answer, fill-in and ordering questions, with exact
 grading, and essay, upload and code questions, which a person scores. The format is
-inferred from the file extension if `--format` is not given. Run `mdq --help`
+inferred from the file extension if `--format` is not given.
+
+Several files, or `-o` with a `.zip` file, make a **package**: an IMS Content
+Package 1.1 with `imsmanifest.xml`, one `items/<identifier>.xml` for each
+question and the files in `resources/`: the local images of the text (the
+`src` is rewritten) and the attachments (a list of links at the end of the
+item). A path is relative to the directory of the file that holds the
+question. The manifest has LOM metadata for each item (title, language,
+`tags` as keywords, `author`). One file without `-o` prints the XML of its item. Run `mdq --help`
 or `mdq <command> --help` for all options.
 
 
@@ -143,6 +152,10 @@ Other useful parts of the API:
 `mdq.convert.import_question(source, format=...)` and
 `mdq.convert.export_question(question, format=...)` convert one question
 from and to `"gift"`, `"moodle-xml"` and `"aiken"`. `"qti-2.1"` only exports.
+`mdq.convert.export_package(questions, format="qti-2.1", base_dir=...)` (and
+`dump_package`) gives the zip of a QTI 2.1 package, one item for each question.
+An error in one question fails the whole package; the path of each diagnostic
+starts with the index of its question.
 
 ### Diagnostics
 
@@ -221,6 +234,7 @@ exits 1. `mdq import --html markdown` selects the Markdown conversion; if
 | `unit-not-graded` | warning | QTI 2.1 | export | The `unit` of a numeric question or blank is written as text after the box. QTI does not read it: a response with a unit is not a number there. |
 | `automation-dropped` | warning | QTI 2.1 | export | The test sources of a code question (and the rubric items they hold) are dropped: QTI has no runner, so the question is graded by hand. |
 | `resource-not-packaged` | warning | QTI 2.1 | export | An image with a local path in a single item: the file is not in the XML, and `src` stays as written. |
+| `resource-missing` | warning | QTI 2.1 | export | A local image or attachment of a package that is not there, cannot be read or is outside the base directory. The `src` of the image stays as written, and an attachment has no link. |
 | `partial-credit-dropped` | warning | all | export, import | Import: a short-answer entry with partial or negative credit is a `reject` answer; a numeric one is dropped, and without a 100% answer the best positive one is the answer. Aiken export: the first choice with the highest score is the only correct one. |
 | `answer-dropped` | warning | GIFT, Moodle XML | import, export | Import: a 0% numeric answer, a second 100% one or a `*` at 100% is dropped. Export: a short-answer literal of a cloze blank that has no cloze form (`~`, a backslash before `~`, `}`, `#` or at the end) is dropped. |
 | `wildcard-to-regex` | warning | GIFT, Moodle XML | import | A `*` inside a short answer is Moodle's wildcard: it becomes an MDQ regex that matches the whole response (`*` is any text, other characters are literal, case is ignored). |
