@@ -161,11 +161,17 @@ def _stripped_forms() -> dict[str, list[int]]:
     return forms
 
 
-@cache
+#: The `nonspacing` marks as an XML Schema category escape. The table is the general
+#: category `Mn` of the Unicode version it records (patterns.md, "Inexact literals"),
+#: so the escape is the same set, except for the code points that the engine of the
+#: LMS assigns in another version of Unicode (a new mark is in one and not in the other).
+#: Writing the 2090 code points instead would make each pattern several kilobytes long.
+NONSPACING: Final = "\\p{Mn}"
+
+
 def _mark_class() -> str:
-    """The `nonspacing` marks that XML can hold, as a class that matches none or more of them."""
-    marks = [c for c in _tables()[1] if not _NOT_XML.match(chr(c))]
-    return f"[{_body(marks)}]*"
+    """A class that matches none or more `nonspacing` marks."""
+    return f"[{NONSPACING}]*"
 
 
 class _Translator:

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 from _corpus import EXAMPLES_ROOT
-from _qti_support import QTI_NS, Evaluator, validation_errors
+from _qti_support import QTI_NS, Evaluator, python_pattern, validation_errors
 
 import mdq
 from mdq.convert import dump_question
@@ -329,7 +329,7 @@ def test_xsd_regex_matches_like_the_mdq_regex(pattern: str, responses: list[str]
     for response in responses:
         if not response:
             continue  # the empty response is null in QTI
-        assert (re.fullmatch(xsd, response) is not None) == rule.matches(response), (
+        assert (re.fullmatch(python_pattern(xsd), response) is not None) == rule.matches(response), (
             pattern,
             xsd,
             response,

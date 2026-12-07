@@ -12,10 +12,13 @@ check embedded MathML.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import urllib.request
 import xml.etree.ElementTree as ET
+from functools import cache
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +134,30 @@ def _equal(a: Value, b: Value) -> bool:
     if isinstance(a, list) and isinstance(b, list):
         return sorted(map(str, a)) == sorted(map(str, b))
     return a == b
+
+
+_CATEGORY_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\p\{Mn\}")
+
+
+@cache
+def _marks() -> str:
+    """The body of a class with the `nonspacing` table, which is `\\p{Mn}` of Unicode 18."""
+    return "".join(
+        f"{re.escape(chr(first))}-{re.escape(chr(last))}"
+        for first, last in json.loads(
+            resources.files("mdq").joinpath("inexact-tables.json").read_text("utf-8")
+        )["nonspacing"]
+    )
+
+
+def python_pattern(pattern: str) -> str:
+    """
+    An XML Schema pattern as a Python one. The exporter writes `\\p{Mn}` only
+    inside a class: it becomes the members of `nonspacing`, the table of the same
+    Unicode version. (`re` has no categories and the `\\p` of the `regex` module
+    would follow the Unicode of the platform.)
+    """
+    return _CATEGORY_RE.sub(lambda found: found.group(1) + _marks(), pattern)
 
 
 class Evaluator:
@@ -312,7 +339,8 @@ class Evaluator:
                 return (
                     None
                     if args[0] is None
-                    else re.fullmatch(element.get("pattern", ""), str(args[0])) is not None
+                    else re.fullmatch(python_pattern(element.get("pattern", "")), str(args[0]))
+                    is not None
                 )
             case "divide" | "product":
                 if None in args:

@@ -7,8 +7,10 @@ accents, NFC and NFD), with the Evaluator of `_qti_support` as the platform.
 
 from __future__ import annotations
 
+import json
 import unicodedata
 from functools import cache
+from importlib import resources
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ from hypothesis import strategies as st
 
 import mdq
 from mdq.convert import dump_question
+from mdq.convert._qti_literal import literal_pattern
 from mdq.models import AnswerPattern
 
 LITERALS = [
@@ -158,3 +161,18 @@ def test_fill_in_choice_blank_negative_score_clamps_the_mean() -> None:
     # The sum of the blanks is negative: the model clamps it at 0.
     assert loaded.document.score_response({"a": "dois", "b": "y"}).score == 0.0
     assert evaluator.run({"RESPONSE-a": "dois", "RESPONSE-b": "y"})[0] == 0.0
+
+
+def test_pattern_is_compact() -> None:
+    pattern, _ = literal_pattern("brasilia", exact=False, diacritics="fold")
+    assert len(pattern) < 2000
+    assert "\\p{Mn}" in pattern
+
+
+def test_category_mn_follows_the_nonspacing_table() -> None:
+    """The pattern writes `\\p{Mn}` for the table: the two differ only by a few code points of another Unicode version."""
+    raw = json.loads(resources.files("mdq").joinpath("inexact-tables.json").read_text("utf-8"))
+    table = {c for first, last in raw["nonspacing"] for c in range(first, last + 1)}
+    marks = {c for c in range(0x110000) if unicodedata.category(chr(c)) == "Mn"}
+    # Marks that only one of the two Unicode versions has (a few code points).
+    assert len(table ^ marks) < 200

@@ -31,6 +31,7 @@ from .._markdown import UNICODE_SPACE
 from ..types import Diacritics
 from ._qti_regex import (
     _NOT_XML,
+    NONSPACING,
     UntranslatableRegex,
     _char,
     _body,
@@ -88,7 +89,13 @@ class _Sets:
                 single.setdefault(core, []).append(code)
             elif " " not in core:
                 multi.setdefault(core, []).append(code)
-        self.removed = _body(removed)
+        if diacritics == "fold":
+            # The nonspacing marks are `\p{Mn}` (see `NONSPACING` for the drift of Unicode).
+            nonspacing = _tables()[1]
+            removed = [code for code in removed if code not in nonspacing]
+            self.removed = _body(removed) + NONSPACING
+        else:
+            self.removed = _body(removed)
         self.space = _body(space)
         self.single = single
         self.multi = multi

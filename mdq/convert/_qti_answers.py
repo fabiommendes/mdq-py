@@ -35,7 +35,7 @@ from ._qti_parts import (
     _variable,
 )
 from ._qti_literal import inexact_form, literal_pattern
-from ._qti_regex import UntranslatableRegex, to_xsd_regex
+from ._qti_regex import NONSPACING, UntranslatableRegex, to_xsd_regex
 
 __all__ = ["NumericBox", "TextBox", "numeric_box", "text_box"]
 
@@ -292,7 +292,8 @@ def _translate(
                         "a letter with a mark, which the pattern matches in one code point "
                         "and not as the letter and the mark apart (NFC of the response)"
                     )
-                if re.fullmatch(pattern, ""):
+                # `re` has no categories: any mark stands for `\p{Mn}`, which cannot matter for ""
+                if re.fullmatch(pattern.replace(NONSPACING, "\u0300"), ""):
                     lost.append("a match for an empty response, which QTI takes as no response")
                 if lost:
                     report.warning(

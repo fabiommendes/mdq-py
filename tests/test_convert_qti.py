@@ -12,7 +12,6 @@ after an intended change, and review the diff.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -470,15 +469,6 @@ def test_every_valid_question_exports_and_validates(name: str, question: Questio
     ET.fromstring(converted.value)
 
 
-_SHORT_PATTERN_RE = re.compile(r'pattern="([^"]{200,})"')
-
-
-def _digest(found: re.Match[str]) -> str:
-    """A long pattern (a literal with its classes of look-alikes) as its length and SHA-256."""
-    pattern = found.group(1)
-    return f'pattern="[{len(pattern)} chars, sha256 {hashlib.sha256(pattern.encode()).hexdigest()[:16]}]"'
-
-
 def test_snapshot() -> None:
     actual: dict[str, Any] = {}
     for name, question in QUESTIONS:
@@ -490,7 +480,7 @@ def test_snapshot() -> None:
                 for d in converted.diagnostics
             ]
         if converted.value is not None:
-            entry["export"] = _SHORT_PATTERN_RE.sub(_digest, converted.value)
+            entry["export"] = converted.value
         actual[name] = entry
     if UPDATE:
         SNAPSHOT.write_text(
