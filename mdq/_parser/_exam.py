@@ -114,7 +114,7 @@ def parse_exam(
         1
     """
 
-    # FIXME: move this logic to the MDQParser and reuse their methods
+    # Move this logic to the MDQParser and reuse its methods. r2: issue/move-exam-parsing-into-mdqparser
     frontmatter_text, body = _split_frontmatter(text)
     front: dict[str, Any] = {}
     if frontmatter_text is not None:
