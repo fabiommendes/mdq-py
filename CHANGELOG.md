@@ -10,9 +10,11 @@ that it implements.
 
 ## [Unreleased]
 
-### Added
+## [0.3.1] - 2026-12-07
 
-- QTI 2.1 export: each `modalFeedback` reads its own `single` `identifier` outcome (set to its own identifier by a plain `baseValue`), not a shared `FEEDBACK` outcome of `multiple` cardinality, which TAO never shows. The conditions are the same.
+Implements MDQ specification 0.3.0.
+
+### Added
 
 - QTI 2.1 export (`format="qti-2.1"`, alias `qti`): `export_question` and `dump_question` give the XML of an `assessmentItem` for `multiple-choice`, `multiple-selection` and `true-false` questions. Markdown becomes the XHTML subset of QTI (`html-dropped` for what QTI cannot hold). The grading is exact for every strategy: an item with no feedback uses the standard `match_correct` or `map_response` template when it gives the score, and otherwise carries an explicit `responseProcessing`. True or false is a `matchInteraction`. New converter codes: `html-dropped` and `resource-not-packaged`.
 - QTI 2.1 export of `numeric`, `short-answer` and `fill-in` questions A numeric answer is a `textEntryInteraction` (`integer` or `float`) whose response processing compares the response with the ends of the interval that the tolerance and `decimalPlaces` accept, so it is exact, and the `unit` is text after the box (`unit-not-graded`, new). A short answer is a `patternMatch` for a literal (a regex that writes the MDQ comparison: trim, white space runs, case, quotes and dashes, compatibility forms, diacritics and NFC/NFD forms; `inexact-answer` for what it cannot say, such as Hangul written as jamo) and for a regex that XML Schema can express (`regex-dropped` for the others; the `n` flag is translated for a regex of literal letters), `inexact-answer` for a regex that matches an empty response or a letter with a mark, and no `accept` that it can express is `no-accept`. A fill-in question has an interaction at each blank (`textEntryInteraction` or `inlineChoiceInteraction`) and a `SCORE` that combines the blanks by the grading strategy.
@@ -23,6 +25,7 @@ that it implements.
 - `mdq export` of a question with no `id` or `uuid` to QTI 2.1 (one file or a package) uses the stem of the file (minus `.mdq`) as the identifier of the item, instead of `item`.
 - `mdq.convert.IMPORT_FORMATS` and `mdq.convert.EXPORT_FORMATS`. `FORMATS` is their union. `mdq import` and `mdq export` list and accept the formats of their direction, and `mdq import --format qti-2.1` exits with 2.
 - `ConversionBase.imports` and `ConversionBase.exports` declare what a format does. `parse` and `to_mdq` are no longer abstract: they raise `NotImplementedError`.
+- Each `modalFeedback` of the QTI 2.1 export reads its own `single` `identifier` outcome, set by a plain `baseValue`. TAO does not show a feedback tied to an outcome of `multiple` cardinality.
 - `lxml` is a test dependency, for the XSD validation of the QTI export. The tests download the QTI 2.1 XSD from 1EdTech (its license does not allow redistribution) and skip when they cannot.
 
 ## [0.3.0] - 2026-11-20
