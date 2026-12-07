@@ -9,9 +9,15 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Final
 
 from ._common import format_num
 from ._qti_xhtml import XhtmlWriter, qname
+
+
+TEMPLATE_URL: Final = "http://www.imsglobal.org/question/qti_v2p1/rptemplates/"
+MATCH_CORRECT: Final = TEMPLATE_URL + "match_correct"
+MAP_RESPONSE: Final = TEMPLATE_URL + "map_response"
 
 
 def ncname(value: str, prefix: str) -> str:
@@ -98,6 +104,11 @@ def _if_else(
     return element
 
 
+def _add_feedback(identifier: str) -> ET.Element:
+    """The statement that adds the feedback `identifier` to the `FEEDBACK` outcome."""
+    return _set("FEEDBACK", _call("multiple", _variable("FEEDBACK"), _identifier(identifier)))
+
+
 def _map_response() -> ET.Element:
     return _el(None, "mapResponse", identifier="RESPONSE")
 
@@ -114,6 +125,8 @@ class _Feedback:
     path: tuple[str | int, ...]
     #: `None` for a feedback that is always shown.
     condition: ET.Element | None
+    #: Whether the `score` statements already add the feedback: the item only declares it.
+    in_score: bool = False
 
 
 @dataclass
@@ -133,6 +146,8 @@ class _Parts:
     outcomes: list[str] = field(default_factory=list)
     #: Writes the stem into the item body, if the interactions are in the stem.
     write_stem: Callable[[ET.Element], None] | None = None
+    #: A `rubricBlock` for the scorer, written at the end of the item body.
+    rubric: ET.Element | None = None
 
 
 def _response_declaration(

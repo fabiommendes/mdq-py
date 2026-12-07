@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import yaml
@@ -39,13 +38,15 @@ from mdq.convert import (
     load_question,
 )
 from mdq.convert._base import load_converter
+from mdq.convert._qti import Qti21
 from mdq.errors import ConversionError
 from mdq.models import Exam, Question
+from mdq.types import QuestionType
 
 runner = CliRunner()
 SNAPSHOT = Path(__file__).parent / "snapshots" / "convert" / "qti-2.1.json"
 UPDATE = os.environ.get("MDQ_UPDATE_SNAPSHOTS") == "1"
-QTI_TYPES = {"multiple-choice", "multiple-selection", "true-false", "numeric", "short-answer", "fill-in"}
+QTI_TYPES = set(get_args(QuestionType))
 
 
 def _question(**fields: Any) -> Question:
@@ -144,11 +145,8 @@ def test_cli_export_to_qti(tmp_path: Path) -> None:
     assert "qti-2.1" in runner.invoke(app, ["export", "--help"]).output
 
 
-def test_other_types_are_unsupported_for_now() -> None:
-    question = _question(type="essay", stem="Explique a fotossíntese.")
-    converted = dump_question(question, format="qti-2.1")
-    assert converted.value is None
-    assert [d.code for d in converted.diagnostics] == ["unsupported-type"]
+def test_every_type_is_supported() -> None:
+    assert Qti21.supports == QTI_TYPES
 
 
 # ---------------------------------------------------------------------
@@ -436,6 +434,7 @@ SUPPORTED = [(name, q) for name, q in QUESTIONS if q.type in QTI_TYPES]
 EXPECTED_ERRORS = {
     # U+000B is not an XML 1.0 character.
     "valid/multiple-choice/line-separators-in-choice-text.yaml": "invalid-xml-character",
+    "valid/essay/form-feed-is-text.yaml": "invalid-xml-character",
 }
 #: A short answer or a blank with no `accept` pattern that QTI can express: no response could be
 #: correct. The patterns are a manual question, a reject list only, or a regex with the `n` flag and an escape that it strips.

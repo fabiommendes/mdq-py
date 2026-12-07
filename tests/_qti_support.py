@@ -102,17 +102,24 @@ def validation_errors(xml: str) -> list[str]:
 type Value = None | str | float | bool | list[Any]
 
 
+class Ordered(list[Any]):
+    """An ordered container: unlike a multiple one, its order takes part in `match`."""
+
+
 class _Declaration:
     """A `responseDeclaration`: its correct value and its mapping."""
 
     def __init__(self, element: ET.Element) -> None:
         self.base_type = element.get("baseType", "")
-        self.multiple = element.get("cardinality") == "multiple"
+        self.ordered = element.get("cardinality") == "ordered"
+        self.multiple = element.get("cardinality") in ("multiple", "ordered")
         holder = element.find(f"{{{QTI_NS}}}correctResponse")
         self.correct: Value = None
         if holder is not None:
             values: list[Any] = [self._convert(v.text or "") for v in holder]
-            self.correct = values if self.multiple else values[0]
+            self.correct = (
+                Ordered(values) if self.ordered else values if self.multiple else values[0]
+            )
         self.mapping: dict[str, float] = {}
         self.default = 0.0
         mapping = element.find(f"{{{QTI_NS}}}mapping")
@@ -131,6 +138,8 @@ def _local(element: ET.Element) -> str:
 
 
 def _equal(a: Value, b: Value) -> bool:
+    if isinstance(a, Ordered) or isinstance(b, Ordered):
+        return list(a) == list(b) if isinstance(a, list) and isinstance(b, list) else False
     if isinstance(a, list) and isinstance(b, list):
         return sorted(map(str, a)) == sorted(map(str, b))
     return a == b
@@ -201,7 +210,12 @@ class Evaluator:
             assert len(self.declarations) == 1, "give a response for each identifier"
             given = {next(iter(self.declarations)): response}
         self.responses = {
-            name: None if value in ([], "") else value for name, value in given.items()
+            name: None
+            if value in ([], "")
+            else Ordered(value)
+            if self.declarations[name].ordered
+            else value
+            for name, value in given.items()
         }
         self.outcomes = {"SCORE": 0.0, "FEEDBACK": None, **self.defaults}
         processing = self._find("responseProcessing")
@@ -278,6 +292,8 @@ class Evaluator:
                         return float(text)
                     case "boolean":
                         return text == "true"
+                    case "integer":
+                        return float(int(text))
                     case _:
                         return text
             case "variable":
@@ -317,6 +333,16 @@ class Evaluator:
                     elif arg is not None:
                         items.append(arg)
                 return items or None
+            case "ordered":
+                return Ordered(a for a in args if a is not None) or None
+            case "index":
+                container = args[0]
+                position = int(element.get("n", "0"))
+                if container is None or not 1 <= position <= len(container):  # type: ignore[arg-type]
+                    return None
+                return container[position - 1]  # type: ignore[index]
+            case "containerSize":
+                return float(len(args[0])) if isinstance(args[0], list) else 0.0
             case "mapResponse":
                 return self._map_response(element.get("identifier", ""))
             case "gt" | "gte" | "lt" | "lte":

@@ -82,8 +82,9 @@ invalid document. Use `-` as the file to read from stdin (`import` also needs
 (`.mdq.md`, `.md`, `.mdq`, `.yaml`, `.yml` or `.json`) and exit 2 for any other.
 
 `import` supports `aiken`, `gift` and `moodle-xml`. `export` supports those and
-`qti-2.1` (`qti` is an alias), which exports multiple choice, multiple selection,
-true or false, numeric, short answer and fill-in questions. The format is
+`qti-2.1` (`qti` is an alias), which exports every question type: multiple choice, multiple selection,
+true or false, numeric, short answer, fill-in and ordering questions, with exact
+grading, and essay, upload and code questions, which a person scores. The format is
 inferred from the file extension if `--format` is not given. Run `mdq --help`
 or `mdq <command> --help` for all options.
 
@@ -199,7 +200,7 @@ exits 1. `mdq import --html markdown` selects the Markdown conversion; if
 | ---- | -------- | ------- | --------- | -------------------- |
 | `score-rounded` | warning | GIFT, Moodle XML | export | A score that is not a grade Moodle accepts becomes the nearest grade (a tie goes to the one closer to 0). Covers choices, choice blanks and the shares of a multiple-selection question. |
 | `inexact-answer` | warning | GIFT, Moodle XML, QTI 2.1 | export | A numeric answer with no exact float (`1/3`) and no tolerance is written as the nearest float. QTI 2.1 also reports a fraction domain (the box takes a decimal), an answer with more digits than a float holds, and a short answer whose regex QTI cannot make the comparison of MDQ: a literal with a Hangul letter, a mark that follows no letter or a letter with several marks, or a regex that accepts an empty response or has a letter with a mark (NFC of the response). |
-| `manual-grading-dropped` | warning | GIFT, Moodle XML, QTI 2.1 | export | A short answer (or blank) that leaves a response to the instructor is exported with its literal answers: a response that matches none gets 0. |
+| `manual-grading-dropped` | warning | GIFT, Moodle XML, QTI 2.1 | export | A short answer (or blank), or an ordering question, that leaves a response to the instructor is exported with its literal answers: a response that matches none gets 0. |
 | `regex-dropped` | warning | GIFT, Moodle XML, QTI 2.1 | export | A regex pattern of `accept` or `reject` is dropped with its feedback. QTI 2.1 keeps a regex that XML Schema can express (`patternMatch`) and drops one with the `n` flag and a class or a dot, a word boundary, a lookahead or an anchor in the middle. |
 | `no-accept` | error | GIFT, Moodle XML, QTI 2.1 | export | A short answer with no literal `accept` answer: no response could be correct. |
 | `general-feedback-dropped` | warning | GIFT, Moodle XML | export | `meta.generalFeedback` that is not a visible string is dropped. In a GIFT essay with an `answerKey`, `meta.generalFeedback` is dropped (GIFT has one `####`). |
@@ -213,11 +214,12 @@ exits 1. `mdq import --html markdown` selects the Markdown conversion; if
 | `grading-changed` | warning | Moodle XML | export, import | Moodle grades a multiple-selection question by its own scheme (1/n for each correct choice ticked, -1/m for a wrong one, never below 0). The mapping `correct` = positive fraction is kept. One per question. |
 | `diacritics-not-folded` | warning | GIFT, Moodle XML, QTI 2.1 | export | An inexact literal with a diacritic: Moodle compares diacritics, MDQ folds them by default. QTI 2.1 folds them in the pattern of the literal. |
 | `line-breaks-dropped` | warning | Aiken | export | A line break inside a choice is written as a space. |
-| `indentation-lost` | warning | GIFT | export | A text has a line, other than the first, that starts with a space or tab. Moodle trims every line. |
+| `indentation-lost` | warning | GIFT, QTI 2.1 | export | GIFT: a text has a line, other than the first, that starts with a space or tab. Moodle trims every line. QTI 2.1: an ordering question with `indentation` `lenient` or `strict`: the student cannot set the level of a line, so the lines are shown at level 0 and compared by text. |
 | `field-dropped` | warning | all | export, import | A field with a value that changes what the student sees or how the response is graded has no place in the target (`tags`, `weight`, `shuffle`, `grading`, `domain`, `decimalPlaces`, `preAccept`, and so on, by format), or an import drops a Moodle element (`<correctfeedback>`, `<hint>`) or a field of a later statement of a true or false group. One per field. |
 | `metadata-dropped` | info | all | export | `id`, `comment`, `author`, `uuid`, `locale` or a `meta` key other than `generalFeedback` is dropped. QTI 2.1 uses `id` and `locale`, and drops `tags` too. |
 | `html-dropped` | warning | QTI 2.1 | export | An HTML element or attribute in the text that is outside the QTI 2.1 content model (`<details>`, `<s>`, `style`) is dropped and its text kept. The same for the markup of a choice of a fill-in blank, which QTI holds as text only. |
 | `unit-not-graded` | warning | QTI 2.1 | export | The `unit` of a numeric question or blank is written as text after the box. QTI does not read it: a response with a unit is not a number there. |
+| `automation-dropped` | warning | QTI 2.1 | export | The test sources of a code question (and the rubric items they hold) are dropped: QTI has no runner, so the question is graded by hand. |
 | `resource-not-packaged` | warning | QTI 2.1 | export | An image with a local path in a single item: the file is not in the XML, and `src` stays as written. |
 | `partial-credit-dropped` | warning | all | export, import | Import: a short-answer entry with partial or negative credit is a `reject` answer; a numeric one is dropped, and without a 100% answer the best positive one is the answer. Aiken export: the first choice with the highest score is the only correct one. |
 | `answer-dropped` | warning | GIFT, Moodle XML | import, export | Import: a 0% numeric answer, a second 100% one or a `*` at 100% is dropped. Export: a short-answer literal of a cloze blank that has no cloze form (`~`, a backslash before `~`, `}`, `#` or at the end) is dropped. |

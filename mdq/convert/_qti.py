@@ -22,19 +22,25 @@ from collections.abc import Callable
 from typing import ClassVar, Final
 
 from ..models import (
+    CodeQuestion,
+    EssayQuestion,
     FillInQuestion,
     MultipleChoiceQuestion,
     MultipleSelectionQuestion,
     NumericQuestion,
+    OrderingQuestion,
     Question,
     ShortAnswerQuestion,
     TrueFalseQuestion,
+    UploadQuestion,
 )
 from ..types import QuestionType
 from ._base import ConversionBase, Report
 from ._common import format_num
 from ._moodle import exported_general_feedback, report_dropped_fields, require_automatic
 from ._qti_parts import (
+    MAP_RESPONSE,
+    MATCH_CORRECT,
     Identifiers,
     _bool,
     _call,
@@ -43,6 +49,7 @@ from ._qti_parts import (
     _identifier,
     _if_else,
     _Item,
+    _add_feedback,
     _map_response,
     _mapping,
     _number,
@@ -56,6 +63,8 @@ from ._qti_parts import (
 )
 from ._qti_answers import numeric_box, text_box
 from ._qti_fill_in import fill_in_parts
+from ._qti_manual import code_parts, essay_parts, upload_parts
+from ._qti_ordering import ordering_parts
 from ._qti_xhtml import QTI_NS, XML_LANG, XhtmlWriter, local_name
 
 __all__ = ["Qti21", "encode_item", "item_identifier", "render_item"]
@@ -64,9 +73,6 @@ XSI_SCHEMA_LOCATION: Final = "{http://www.w3.org/2001/XMLSchema-instance}schemaL
 SCHEMA_LOCATION: Final = (
     f"{QTI_NS} http://www.imsglobal.org/xsd/qti/qtiv2p1/imsqti_v2p1.xsd"
 )
-TEMPLATE_URL: Final = "http://www.imsglobal.org/question/qti_v2p1/rptemplates/"
-MATCH_CORRECT: Final = TEMPLATE_URL + "match_correct"
-MAP_RESPONSE: Final = TEMPLATE_URL + "map_response"
 
 #: The characters XML 1.0 forbids (its `Char` production).
 _NOT_XML_CHAR_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
@@ -86,7 +92,8 @@ _STRUCTURAL = frozenset(
     defaultValue itemBody choiceInteraction matchInteraction simpleMatchSet
     responseProcessing responseCondition responseIf responseElseIf responseElse setOutcomeValue
     and or not isNull match member sum multiple modalFeedback equal gt gte lt lte
-    stringMatch patternMatch divide product
+    stringMatch patternMatch divide product orderInteraction ordered index containerSize
+    rubricBlock
     """.split()
 )
 
@@ -98,8 +105,11 @@ class Qti21(ConversionBase[ET.Element]):
     imports: ClassVar[bool] = False
     exports: ClassVar[bool] = True
     supports: ClassVar[frozenset[QuestionType]] = frozenset(
-        {"multiple-choice", "multiple-selection", "true-false", "numeric", "short-answer", "fill-in"}
-    )
+        {
+            "multiple-choice", "multiple-selection", "true-false", "numeric", "short-answer",
+            "fill-in", "ordering", "essay", "upload", "code",
+        }
+    )  # fmt: skip
 
     def from_mdq(self, question: Question, report: Report, /) -> ET.Element:
         return encode_item(question, report)
@@ -370,6 +380,14 @@ def encode_item(
         parts = _short_answer(question, ids, item, report)
     elif isinstance(question, FillInQuestion):
         parts = fill_in_parts(question, ids, item, report)
+    elif isinstance(question, OrderingQuestion):
+        parts = ordering_parts(question, ids, item, report)
+    elif isinstance(question, EssayQuestion):
+        parts = essay_parts(question, item, report)
+    elif isinstance(question, UploadQuestion):
+        parts = upload_parts(question, item, report)
+    elif isinstance(question, CodeQuestion):
+        parts = code_parts(question, item, report)
     else:
         report.error("unsupported-type", f"'qti-2.1' does not support {question.type!r} questions")
 
@@ -406,17 +424,19 @@ def encode_item(
     if question.epilogue:
         writer.append(body, question.epilogue, ("epilogue",))
 
-    processing = _el(root, "responseProcessing")
+    if parts.rubric is not None:
+        body.append(parts.rubric)
+
+    statements = list(parts.score)
+    for entry in feedback:
+        if entry.in_score:
+            continue
+        add = _add_feedback(entry.identifier)
+        statements.append(add if entry.condition is None else _if_else(entry.condition, [add], []))
     if parts.template is not None and not feedback:
-        processing.set("template", parts.template)
-    else:
-        processing.extend(parts.score)
-        for entry in feedback:
-            add = _set("FEEDBACK", _call("multiple", _variable("FEEDBACK"), _identifier(entry.identifier)))
-            if entry.condition is None:
-                processing.append(add)
-            else:
-                processing.append(_if_else(entry.condition, [add], []))
+        _el(root, "responseProcessing", template=parts.template)
+    elif statements:  # a manual item has none: its score is not computed
+        _el(root, "responseProcessing").extend(statements)
     for entry in feedback:
         modal = _el(root, "modalFeedback", outcomeIdentifier="FEEDBACK",
                     identifier=entry.identifier, showHide="show")  # fmt: skip
