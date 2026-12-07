@@ -105,8 +105,8 @@ def _if_else(
 
 
 def _add_feedback(identifier: str) -> ET.Element:
-    """The statement that adds the feedback `identifier` to the `FEEDBACK` outcome."""
-    return _set("FEEDBACK", _call("multiple", _variable("FEEDBACK"), _identifier(identifier)))
+    """The statement that sets the outcome of the feedback `identifier` to its own value."""
+    return _set(identifier, _identifier(identifier))
 
 
 def _map_response() -> ET.Element:
@@ -118,7 +118,13 @@ def _map_response() -> ET.Element:
 # ---------------------------------------------------------------------
 @dataclass
 class _Feedback:
-    """A feedback text, shown when `condition` holds."""
+    """
+    A feedback text, shown when `condition` holds.
+
+    The `identifier` is also the identifier of its own single-cardinality outcome,
+    which the `modalFeedback` reads and the response processing sets to the
+    `identifier` (TAO shows no feedback of a `multiple` outcome).
+    """
 
     identifier: str
     text: str

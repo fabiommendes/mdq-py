@@ -372,7 +372,7 @@ def encode_item(
     question = question.with_ids()
     writer = XhtmlWriter(report, rewrite_src)
     item = _Item(writer)
-    ids = Identifiers(("RESPONSE", "SCORE", "MAXSCORE", "FEEDBACK"))
+    ids = Identifiers(("RESPONSE", "SCORE", "MAXSCORE"))
     parts: _Parts
     if isinstance(question, MultipleChoiceQuestion):
         parts = _multiple_choice(question, ids, item)
@@ -418,7 +418,8 @@ def encode_item(
     for identifier in parts.outcomes:
         _outcome(root, identifier, "float", default="0")
     _outcome(root, "MAXSCORE", "float", default=format_num(question.weight))
-    _outcome(root, "FEEDBACK", "identifier", cardinality="multiple")
+    for entry in feedback:
+        _outcome(root, entry.identifier, "identifier")
 
     body = _el(root, "itemBody")
     if parts.write_stem is not None:
@@ -448,7 +449,7 @@ def encode_item(
     elif statements:  # a manual item has none: its score is not computed
         _el(root, "responseProcessing").extend(statements)
     for entry in feedback:
-        modal = _el(root, "modalFeedback", outcomeIdentifier="FEEDBACK",
+        modal = _el(root, "modalFeedback", outcomeIdentifier=entry.identifier,
                     identifier=entry.identifier, showHide="show")  # fmt: skip
         writer.append(modal, entry.text, entry.path)
     if match := _NOT_XML_CHAR_RE.search(ET.tostring(root, encoding="unicode")):

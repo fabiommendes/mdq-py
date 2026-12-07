@@ -239,7 +239,7 @@ class Evaluator:
     # -- public --
     def run(self, response: Value | dict[str, Value]) -> tuple[float, list[str]]:
         """
-        The `SCORE` and the identifiers in `FEEDBACK` for `response`: the value of
+        The `SCORE` and the identifiers of the `modalFeedback` shown for `response`: the value of
         the only response, or a dict from response identifier to value for an
         item with several. An empty text or list is no response (null).
         """
@@ -256,7 +256,7 @@ class Evaluator:
             else value
             for name, value in given.items()
         }
-        self.outcomes = {"SCORE": 0.0, "FEEDBACK": None, **self.defaults}
+        self.outcomes = {"SCORE": 0.0, **self.defaults}
         processing = self._find("responseProcessing")
         template = processing.get("template")
         if template is not None:
@@ -266,8 +266,12 @@ class Evaluator:
                 self._statement(statement)
         score = self.outcomes["SCORE"]
         assert isinstance(score, float)
-        feedback = self.outcomes["FEEDBACK"]
-        return score, feedback if isinstance(feedback, list) else []
+        shown = [
+            modal.get("identifier", "")
+            for modal in self.root.iter(f"{{{QTI_NS}}}modalFeedback")
+            if self.outcomes.get(modal.get("outcomeIdentifier", "")) == modal.get("identifier")
+        ]
+        return score, shown
 
     def feedback_texts(self, identifiers: list[str]) -> list[str]:
         """The text of each `modalFeedback` shown, in the order of the item."""

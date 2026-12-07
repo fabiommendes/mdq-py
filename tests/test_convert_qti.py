@@ -244,7 +244,7 @@ def test_item_skeleton() -> None:
     assert item.get("{http://www.w3.org/XML/1998/namespace}lang") == "pt-BR"
     assert (item.get("adaptive"), item.get("timeDependent")) == ("false", "false")
     outcomes = {o.get("identifier"): o for o in item.iter(_tag("outcomeDeclaration"))}
-    assert set(outcomes) == {"SCORE", "MAXSCORE", "FEEDBACK"}
+    assert set(outcomes) == {"SCORE", "MAXSCORE"}
     maxscore = outcomes["MAXSCORE"].find(f".//{_tag('value')}")
     assert maxscore is not None and maxscore.text == "2.5"
     body = item.find(_tag("itemBody"))
@@ -466,6 +466,26 @@ def test_every_valid_question_exports_and_validates(name: str, question: Questio
     assert [d for d in converted.diagnostics if d.severity == "error"] == []
     assert validation_errors(converted.value) == []
     ET.fromstring(converted.value)
+
+
+@pytest.mark.parametrize(("name", "question"), SUPPORTED, ids=[n for n, _ in SUPPORTED])
+def test_every_modal_feedback_has_its_own_single_identifier_outcome(
+    name: str, question: Question
+) -> None:
+    """TAO shows no feedback of a `multiple` outcome: each has a single identifier one."""
+    converted = dump_question(question, format="qti-2.1")
+    if converted.value is None:
+        return
+    item = _root(converted.value)
+    outcomes = {o.get("identifier"): o for o in item.iter(_tag("outcomeDeclaration"))}
+    used = []
+    for modal in item.iter(_tag("modalFeedback")):
+        used.append(modal.get("outcomeIdentifier"))
+        outcome = outcomes[modal.get("outcomeIdentifier")]
+        assert (outcome.get("cardinality"), outcome.get("baseType")) == ("single", "identifier")
+        assert modal.get("showHide") == "show"
+    assert len(used) == len(set(used)), "two feedbacks share an outcome"
+    assert [o for o in outcomes.values() if o.get("cardinality") == "multiple"] == []
 
 
 def test_snapshot() -> None:

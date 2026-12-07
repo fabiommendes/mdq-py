@@ -408,7 +408,7 @@ def test_fill_in_puts_each_interaction_at_its_blank() -> None:
         "RESPONSE-city",
     ]
     assert [o.get("identifier") for o in item.iter(_tag("outcomeDeclaration"))] == [
-        "SCORE", "SCORE-river", "SCORE-length", "SCORE-city", "MAXSCORE", "FEEDBACK",
+        "SCORE", "SCORE-river", "SCORE-length", "SCORE-city", "MAXSCORE",
     ]  # fmt: skip
 
 
