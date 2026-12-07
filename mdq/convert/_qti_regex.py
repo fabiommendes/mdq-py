@@ -7,14 +7,17 @@ flag. `to_xsd_regex` translates what it can, with the same meaning, and raises
 `UntranslatableRegex` for the rest. The regex subject of MDQ (the response in
 NFC with `UNICODE_SPACE` removed from its ends, patterns.md, "Regex subject")
 is written into the pattern: it may start and end with `UNICODE_SPACE`. The NFC
-of the response cannot be written, and the `n` flag is not translatable.
+of the response cannot be written. The `n` flag turns each literal letter into the
+class of the letters that the strip changes to it, followed by any marks.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from functools import cache
+from importlib import resources
 from typing import Final
 
 from .._markdown import UNICODE_SPACE
@@ -31,6 +34,44 @@ _CONTROL_ESCAPES: Final = {"t": 0x09, "n": 0x0A, "v": 0x0B, "f": 0x0C, "r": 0x0D
 _ESCAPE_OUTSIDE: Final = frozenset("\\|.^-?*+{}()[]")
 _ESCAPE_INSIDE: Final = frozenset("\\^-[]")
 _MAX_RANGE_VARIANTS: Final = 512
+
+
+@cache
+def _tables() -> tuple[dict[int, None], dict[int, None], dict[int, str], dict[int, str], dict[int, str]]:
+    """The `ignorable`, `nonspacing`, `letters`, `punctuation` and `caseFolding` tables."""
+    raw = json.loads(resources.files("mdq").joinpath("inexact-tables.json").read_text("utf-8"))
+
+    def ranges(name: str) -> dict[int, None]:
+        return {cp: None for first, last in raw[name] for cp in range(first, last + 1)}
+
+    def table(name: str) -> dict[int, str]:
+        return {ord(key): value for key, value in raw[name].items()}
+
+    return (
+        ranges("ignorable"),
+        ranges("nonspacing"),
+        table("letters"),
+        table("punctuation"),
+        table("caseFolding"),
+    )
+
+
+def _body(codes: list[int]) -> str:
+    """The body of a character class with the code points `codes`, as ranges."""
+    parts: list[str] = []
+    codes = sorted(set(codes))
+    start = 0
+    while start < len(codes):
+        end = start
+        while end + 1 < len(codes) and codes[end + 1] == codes[end] + 1:
+            end += 1
+        first, last = codes[start], codes[end]
+        if last - first >= 2:
+            parts.append(f"{_class_char(chr(first))}-{_class_char(chr(last))}")
+        else:
+            parts.extend(_class_char(chr(c)) for c in range(first, last + 1))
+        start = end + 1
+    return "".join(parts)
 
 
 class UntranslatableRegex(ValueError):
@@ -100,11 +141,39 @@ def _class_char(char: str) -> str:
     return "\\" + char if char in _ESCAPE_INSIDE else char
 
 
+def _strip(text: str) -> str:
+    """The `n` flag on a text: NFD, remove the `nonspacing` marks, NFC."""
+    marks = _tables()[1]
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).translate(marks))
+
+
+@cache
+def _stripped_forms() -> dict[str, list[int]]:
+    """Each code point that the `n` flag changes to the one it becomes (`á` to `a`)."""
+    forms: dict[str, list[int]] = {}
+    for code in (*range(0xC0, 0x30000), *range(0xE0000, 0xE1000)):
+        if 0xD800 <= code <= 0xDFFF:
+            continue
+        char = chr(code)
+        stripped = _strip(char)
+        if len(stripped) == 1 and stripped != char and not _NOT_XML.match(char):
+            forms.setdefault(stripped, []).append(code)
+    return forms
+
+
+@cache
+def _mark_class() -> str:
+    """The `nonspacing` marks that XML can hold, as a class that matches none or more of them."""
+    marks = [c for c in _tables()[1] if not _NOT_XML.match(chr(c))]
+    return f"[{_body(marks)}]*"
+
+
 class _Translator:
-    def __init__(self, body: str, *, ignore_case: bool) -> None:
+    def __init__(self, body: str, *, ignore_case: bool, strip: bool = False) -> None:
         self.body = body
         self.index = 0
         self.ignore_case = ignore_case
+        self.strip = strip
 
     def error(self, reason: str) -> UntranslatableRegex:
         return UntranslatableRegex(reason)
@@ -155,6 +224,8 @@ class _Translator:
 
     def atom(self) -> str:
         char = self.peek()
+        if self.strip and (char in ".[" or (char == "\\" and self.peek(1) in "dDwWsS")):
+            raise self.error("a class or a dot with the `n` flag, which strips the response")
         if char == ".":
             self.index += 1
             return "[^\\n\\r\u2028\u2029]"
@@ -176,12 +247,24 @@ class _Translator:
             if letter in "dDwWsS":
                 self.index += 2
                 return self.shorthand(letter)
-            return self.literal(self.escaped_code_point())
+            return self.literal(self.escaped_code_point(), escaped=True)
         self.index += 1
         return self.literal(char)
 
-    def literal(self, char: str) -> str:
-        """A code point, with its case variants under the `i` flag."""
+    def literal(self, char: str, *, escaped: bool = False) -> str:
+        """
+        A code point, with its case variants under the `i` flag. Under `n` it
+        stands for the code points that the strip changes to it and it is followed
+        by any marks, which the strip removes from the response. An escape is not
+        stripped, but the response is.
+        """
+        if self.strip:
+            if escaped and _strip(char) != char:
+                raise self.error("an escape for a code point that the `n` flag strips")
+            variants = _variants(char) if self.ignore_case else [char]
+            members = [ord(v) for v in variants]
+            members += [c for v in variants for c in _stripped_forms().get(v, [])]
+            return f"([{_body(members)}]{_mark_class()})"
         if self.ignore_case:
             variants = _variants(char)
             if len(variants) > 1:
@@ -292,15 +375,20 @@ class _Translator:
         return char
 
 
-def _nfc_literals(body: str) -> str:
-    """Normalize the literal text of `body` to NFC, never across an escape."""
+def _nfc_literals(body: str, *, strip: bool) -> str:
+    """Normalize the literal text of `body` to NFC (and strip it), never across an escape."""
+
+    def normalize(text: str) -> str:
+        text = unicodedata.normalize("NFC", text)
+        return _strip(text) if strip else text
+
     parts: list[str] = []
     last = 0
     for found in _ESCAPE_RE.finditer(body):
-        parts.append(unicodedata.normalize("NFC", body[last : found.start()]))
+        parts.append(normalize(body[last : found.start()]))
         parts.append(found.group(0))
         last = found.end()
-    parts.append(unicodedata.normalize("NFC", body[last:]))
+    parts.append(normalize(body[last:]))
     return "".join(parts)
 
 
@@ -312,15 +400,14 @@ def to_xsd_regex(pattern: str) -> str:
     Raises:
         UntranslatableRegex: the regex has an anchor in the middle, a
             lookahead, a word boundary, a character that XML cannot hold, a
-            large range under `i`, or the `n` flag. The message says which.
+            large range under `i`, or the `n` flag with a class or a dot. The message says which.
     """
     text = pattern.strip(" \t")
     closing = text.rfind("/")
     body, flags = text[1:closing], text[closing + 1 :]
-    if "n" in flags:
-        raise UntranslatableRegex("the `n` flag, which strips diacritics")
-    translator = _Translator(_nfc_literals(body), ignore_case="i" in flags)
-    space = f"[{_space_class()}]*"
+    strip = "n" in flags
+    translator = _Translator(_nfc_literals(body, strip=strip), ignore_case="i" in flags, strip=strip)
+    space = f"[{_space_class()}]*" + (_mark_class() if strip else "")
     wildcard = "[\\s\\S]*"
     result = []
     for terms in translator.alternatives():

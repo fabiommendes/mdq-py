@@ -9,7 +9,6 @@ The text of the items and the item skeleton are in `test_convert_qti.py`.
 from __future__ import annotations
 
 import re
-import unicodedata
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from typing import Any
@@ -168,13 +167,6 @@ def test_numeric_fraction_domain_is_inexact() -> None:
 # ---------------------------------------------------------------------
 # Short answer
 # ---------------------------------------------------------------------
-def _is_clean(response: str, literal: bool) -> bool:
-    """Whether `stringMatch` and the plain text of the box can judge `response` as MDQ does."""
-    if not response or unicodedata.normalize("NFC", response) != response:
-        return False
-    return not (literal and (response != response.strip() or re.search(r"[^\S ]|  ", response)))
-
-
 @pytest.mark.parametrize("weight", WEIGHTS)
 @pytest.mark.parametrize("case", _cases("short-answer"), ids=lambda c: c["name"])
 def test_short_answer_score_is_exact(case: dict[str, Any], weight: float) -> None:
@@ -184,18 +176,14 @@ def test_short_answer_score_is_exact(case: dict[str, Any], weight: float) -> Non
         assert [d.code for d in converted.diagnostics if d.severity == "error"] == ["no-accept"]
         return
     assert validation_errors(converted.value) == []
-    codes = {d.code for d in converted.diagnostics}
-    if codes & {"diacritics-not-folded", "inexact-answer"}:
-        return  # QTI cannot fold diacritics: reported, and not part of the proof
-    patterns = [*case["question"].get("accept", []), *case["question"].get("reject", [])]
-    literal = any(not str(p).strip().startswith("/") for p in patterns)
+    reported = {d.code for d in converted.diagnostics} & {"inexact-answer"}
     evaluator = Evaluator(converted.value)
     for example in case["examples"]:
         response = example["response"]
         if example["score"] in ("pending", "malformed") or not isinstance(response, str):
             continue
-        if not _is_clean(response, literal):
-            continue
+        if reported:
+            continue  # `inexact-answer` reports the literals that the regex cannot match like MDQ
         score, shown = evaluator.run(response)
         assert score == pytest.approx(example["score"] * weight), example
         if "feedback" in example:
@@ -206,28 +194,62 @@ def test_short_answer_score_is_exact(case: dict[str, Any], weight: float) -> Non
 def test_short_answer_literals() -> None:
     xml, codes = _export(_short(accept=["Brasil", "`Rio Negro`"], diacritics="keep"))
     assert codes == []
-    matches = list(ET.fromstring(xml).iter(_tag("stringMatch")))
-    assert [m.get("caseSensitive") for m in matches] == ["false", "true"]
+    assert not list(ET.fromstring(xml).iter(_tag("stringMatch")))
+    assert len(list(ET.fromstring(xml).iter(_tag("patternMatch")))) == 2
     evaluator = Evaluator(xml)
     assert evaluator.run("BRASIL")[0] == 1.0
+    assert evaluator.run("  brasil ")[0] == 1.0
     assert evaluator.run("rio negro")[0] == 0.0
     assert evaluator.run("Rio Negro")[0] == 1.0
+    assert evaluator.run(" Rio Negro\u00a0")[0] == 1.0
+    assert evaluator.run("Rio  Negro")[0] == 0.0  # an exact literal is compared as it is
 
 
-def test_short_answer_reports_what_qti_cannot_fold() -> None:
-    _, codes = _export(_short(accept=["Brasília"]))
-    assert codes == ["diacritics-not-folded"]
+def test_short_answer_literal_is_exact_where_a_regex_can_say_it() -> None:
+    xml, codes = _export(_short(accept=["Brasília", "d'água", "H₂O"]))
+    assert codes == []
+    evaluator = Evaluator(xml)
+    for response in ["BRASILIA", " brasília ", "Bra\u0301si\u0301lia", "d\u2019agua", "H2O", "h\u2082o"]:
+        assert evaluator.run(response)[0] == 1.0, response
+    for response in ["Brasil", "dagua", "H3O"]:
+        assert evaluator.run(response)[0] == 0.0, response
     _, codes = _export(_short(accept=["Brasília"], diacritics="keep"))
     assert codes == []
-    _, codes = _export(_short(accept=["H₂O"]))
-    assert codes == ["inexact-answer"]
+
+
+@pytest.mark.parametrize(
+    ("literal", "inexact", "exact"),
+    [
+        ("\ud55c\uad6d", True, True),  # Hangul written as jamo
+        ("q\u0301ue", True, True),  # a mark that composes with nothing
+        ("sss", False, False),  # `ß` stands for two of the three `s`: the regex says both cuts
+        ("\u1ec7", True, True),  # two marks, which a response can write in another order
+        ("Maceió", False, False),
+    ],
+)
+def test_short_answer_literal_that_a_regex_cannot_say_is_reported(
+    literal: str, inexact: bool, exact: bool
+) -> None:
+    _, codes = _export(_short(accept=[literal], diacritics="keep"))
+    assert codes == (["inexact-answer"] if inexact else [])
+    _, codes = _export(_short(accept=[f"`{literal}`"]))
+    assert codes == (["inexact-answer"] if exact else [])
+
+
+def test_short_answer_regex_with_a_loss_is_reported() -> None:
+    _, codes = _export(_short(accept=["/Brasília/"]))
+    assert codes == ["inexact-answer"]  # NFC of the response
+    _, codes = _export(_short(accept=["/.*/"]))
+    assert codes == ["inexact-answer"]  # an empty box is no response
+    _, codes = _export(_short(accept=["/cerrado/"]))
+    assert codes == []
 
 
 def test_short_answer_no_accept_is_an_error() -> None:
     converted = dump_question(_short(reject=["Rio"], unmatched="incorrect"), format="qti-2.1")
     assert converted.value is None
     assert [d.code for d in converted.diagnostics] == ["no-accept"]
-    converted = dump_question(_short(accept=["/rio/n"]), format="qti-2.1")
+    converted = dump_question(_short(accept=["/[r]io/n"]), format="qti-2.1")
     assert [d.code for d in converted.diagnostics] == ["regex-dropped", "no-accept"]
 
 
@@ -292,6 +314,11 @@ REGEXES = [
     ("/a{2,3}b{2}c{1,}/", ["aabbc", "aaabbcc", "abbc"]),
     ("/a\\s+x/", ["a  x", "a\u00a0x", "ax", "a\nx"]),
     ("/a|/", ["a", "", "b"]),
+    ("/água/n", ["agua", "água", "a\u0301gua", "ÁGUA", "agu", "ágüa"]),
+    ("/Brasília/ni", ["BRASILIA", "brasília", "Bra\u0301si\u0301lia", "Brasil"]),
+    ("/(sao|são) paulo/ni", ["São Paulo", "SAO PAULO", "sao  paulo", "sa paulo"]),
+    ("/caf\\u{65}/n", ["cafe", "café"]),
+    ("/e+\\.?/n", ["ééé.", "eee", "e.e"]),
 ]
 
 
@@ -312,7 +339,10 @@ def test_xsd_regex_matches_like_the_mdq_regex(pattern: str, responses: list[str]
 @pytest.mark.parametrize(
     ("pattern", "reason"),
     [
-        ("/a/n", "`n` flag"),
+        ("/[a]/n", "`n` flag"),
+        ("/./n", "`n` flag"),
+        ("/\\w/n", "`n` flag"),
+        ("/caf\\u00e9/n", "strips"),
         ("/\\bword\\b/", "word boundary"),
         ("/a(?=b)/", "lookahead"),
         ("/a(?!b)/", "lookahead"),
@@ -334,7 +364,8 @@ def test_regex_that_xml_schema_cannot_express_is_dropped_with_a_warning() -> Non
     converted = dump_question(question, format="qti-2.1")
     assert [(d.code, d.path) for d in converted.diagnostics] == [("regex-dropped", ("accept", 1))]
     assert converted.value is not None
-    assert "patternMatch" not in converted.value
+    assert converted.value.count("<patternMatch") == 1  # only "Brasil" is left
+    assert "x</" not in converted.value  # and the feedback of the dropped one
 
 
 # ---------------------------------------------------------------------
@@ -400,9 +431,8 @@ def test_fill_in_score_is_exact(case: dict[str, Any], strategy: str, weight: flo
         assert [d.code for d in converted.diagnostics if d.severity == "error"] == ["no-accept"]
         return
     assert validation_errors(converted.value) == []
-    codes = {d.code for d in converted.diagnostics}
-    if codes & {"diacritics-not-folded", "inexact-answer"}:
-        return
+    if "inexact-answer" in {d.code for d in converted.diagnostics}:
+        return  # reported (`inexact-answer`): a regex with a loss that QTI cannot hold
     blanks = {b["id"]: b for b in case["question"]["blanks"]}
     evaluator = Evaluator(converted.value)
     kinds = {
@@ -422,8 +452,6 @@ def test_fill_in_score_is_exact(case: dict[str, Any], strategy: str, weight: flo
                 blank, response.get(blank_id), kinds[f"RESPONSE-{blank_id}"] == "integer"
             )
             if value is None and response.get(blank_id) is not None:
-                enterable = False
-            if isinstance(value, str) and not _is_clean(value, True):
                 enterable = False
             given[f"RESPONSE-{blank_id}"] = value
         if not enterable:

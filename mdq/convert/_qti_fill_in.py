@@ -113,7 +113,11 @@ def fill_in_parts(
         statements.append(statement)
         feedback.extend(found)
 
-    statements.extend(_combine(grading, weight, response_ids, outcomes))
+    clamped = grading == "partial" and any(
+        isinstance(b, ChoiceBlank) and any(c.score is not None and c.score < 0 for c in b.choices)
+        for b in question.blanks
+    )
+    statements.extend(_combine(grading, weight, response_ids, outcomes, clamped))
 
     def write_stem(body: ET.Element) -> None:
         _write_stem(question, interactions, item, report, body)
@@ -140,8 +144,10 @@ def _choice_blank(
         ).score
         for c in blank.choices
     ]
-    # `partial` takes a negative score of a blank as 0 (fill-in.md, "Grading").
-    mapped = [max(0.0, s) if grading == "partial" else s for s in scores]
+    # fill-in.md says that `partial` takes a negative blank score as 0, but the model
+    # clamps the mean (`FillInQuestion.combine`): the blank keeps its score here and
+    # `_combine` clamps the sum.
+    mapped = scores
     correct = [i for i, s in zip(identifiers, scores) if s == 1]
     declaration = _el(None, "responseDeclaration", identifier=response_id, cardinality="single",
                       baseType="identifier")  # fmt: skip
@@ -235,9 +241,17 @@ def _short_blank(
 
 
 def _combine(
-    grading: str, weight: float, response_ids: list[str], score_ids: list[str]
+    grading: str,
+    weight: float,
+    response_ids: list[str],
+    score_ids: list[str],
+    clamped: bool = False,
 ) -> list[ET.Element]:
-    """The statements that set `SCORE` from the score of each blank, by the strategy."""
+    """
+    The statements that set `SCORE` from the score of each blank, by the strategy.
+    `clamped` is for `partial` with a negative blank score: the model takes the
+    mean of the scores as they stand and clamps that mean at 0.
+    """
     count = len(score_ids)
 
     def scaled() -> ET.Element:
@@ -262,6 +276,9 @@ def _combine(
             ]
             condition = mistakes[0] if count == 1 else _call("or", *mistakes)
             return [_if_else(condition, [_set("SCORE", _number(0))], [_set("SCORE", scaled())])]
+        case "partial" if clamped:
+            negative = _call("lt", _call("sum", *[_variable(s) for s in score_ids]), _number(0))
+            return [_if_else(negative, [_set("SCORE", _number(0))], [_set("SCORE", scaled())])]
         case _:  # partial and symmetric: the choice scores are already the strategy's
             return [_set("SCORE", scaled())]
 

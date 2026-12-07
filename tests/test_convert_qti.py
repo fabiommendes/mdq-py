@@ -12,8 +12,10 @@ after an intended change, and review the diff.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
@@ -437,14 +439,14 @@ EXPECTED_ERRORS = {
     "valid/multiple-choice/line-separators-in-choice-text.yaml": "invalid-xml-character",
 }
 #: A short answer or a blank with no `accept` pattern that QTI can express: no response could be
-#: correct. The patterns are a manual question, a reject list only, or a regex with the `n` flag.
+#: correct. The patterns are a manual question, a reject list only, or a regex with the `n` flag and an escape that it strips.
 _NO_ACCEPT = """
 fill-in/open-blank-between-definitions fill-in/open-blank fill-in/reject-only-blank
 fill-in/short-answer-blank-lints fill-in/short-answer-blank-unmatchable-regex-escape
-short-answer/accept-regex-flags short-answer/accept-tag-without-pattern
+short-answer/accept-tag-without-pattern
 short-answer/bare-accept-with-reject short-answer/bare-tag-detached-list-epilogue
 short-answer/manual short-answer/no-correct-answer short-answer/reject-block-only
-short-answer/reject-only short-answer/unmatchable-regex-escape
+short-answer/reject-only
 """.split()
 EXPECTED_ERRORS |= {f"valid/{name}.yaml": "no-accept" for name in _NO_ACCEPT}
 
@@ -468,6 +470,15 @@ def test_every_valid_question_exports_and_validates(name: str, question: Questio
     ET.fromstring(converted.value)
 
 
+_SHORT_PATTERN_RE = re.compile(r'pattern="([^"]{200,})"')
+
+
+def _digest(found: re.Match[str]) -> str:
+    """A long pattern (a literal with its classes of look-alikes) as its length and SHA-256."""
+    pattern = found.group(1)
+    return f'pattern="[{len(pattern)} chars, sha256 {hashlib.sha256(pattern.encode()).hexdigest()[:16]}]"'
+
+
 def test_snapshot() -> None:
     actual: dict[str, Any] = {}
     for name, question in QUESTIONS:
@@ -479,7 +490,7 @@ def test_snapshot() -> None:
                 for d in converted.diagnostics
             ]
         if converted.value is not None:
-            entry["export"] = converted.value
+            entry["export"] = _SHORT_PATTERN_RE.sub(_digest, converted.value)
         actual[name] = entry
     if UPDATE:
         SNAPSHOT.write_text(

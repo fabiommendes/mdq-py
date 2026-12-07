@@ -26,7 +26,6 @@ from .._markdown import UNICODE_SPACE
 from ..models import AnswerPattern, NumericBlank, NumericQuestion
 from ..types import Diacritics, Unmatched
 from ._base import Report
-from ._moodle import has_diacritic
 from ._qti_parts import (
     Identifiers,
     _base,
@@ -35,6 +34,7 @@ from ._qti_parts import (
     _Feedback,
     _variable,
 )
+from ._qti_literal import inexact_form, literal_pattern
 from ._qti_regex import UntranslatableRegex, to_xsd_regex
 
 __all__ = ["NumericBox", "TextBox", "numeric_box", "text_box"]
@@ -42,8 +42,6 @@ __all__ = ["NumericBox", "TextBox", "numeric_box", "text_box"]
 _INT_MAX: Final = 2**31 - 1
 _SPACE_ENDS_RE = re.compile(rf"^[{UNICODE_SPACE}]+|[{UNICODE_SPACE}]+$")
 _SPACE_RUN_RE = re.compile(rf"[{UNICODE_SPACE}]+")
-#: The quotes and dashes that an inexact literal treats as their ASCII form.
-_TYPOGRAPHIC = frozenset("‘’‚‛“”„‟‐‑‒–—―−")
 
 
 def _any(expressions: list[ET.Element]) -> ET.Element:
@@ -263,15 +261,6 @@ class TextBox:
     feedback: list[_Feedback]
 
 
-def _inexact_loss(text: str) -> bool:
-    """Whether an inexact literal means more to MDQ than `text` compared without case."""
-    return (
-        unicodedata.normalize("NFKC", text) != text
-        or any(unicodedata.category(c) in ("Cf", "Cc") for c in text)
-        or any(c in _TYPOGRAPHIC for c in text)
-    )
-
-
 def _translate(
     rules: list[AnswerPattern] | None,
     field_name: str,
@@ -297,6 +286,22 @@ def _translate(
                     )
                     continue
 
+                lost = []
+                if any(len(unicodedata.normalize("NFD", c)) > 1 for c in rule.pattern):
+                    lost.append(
+                        "a letter with a mark, which the pattern matches in one code point "
+                        "and not as the letter and the mark apart (NFC of the response)"
+                    )
+                if re.fullmatch(pattern, ""):
+                    lost.append("a match for an empty response, which QTI takes as no response")
+                if lost:
+                    report.warning(
+                        "inexact-answer",
+                        f"the pattern {rule.pattern.strip()!r} has {'; '.join(lost)}: "
+                        f"{report.format} cannot compare it as MDQ does",
+                        path,
+                    )
+
                 def regex(pattern: str = pattern) -> ET.Element:
                     return _call("patternMatch", _variable(response_id), pattern=pattern)
 
@@ -304,26 +309,47 @@ def _translate(
             case "exact":
                 content = rule.exact_content or ""
                 text = _SPACE_ENDS_RE.sub("", unicodedata.normalize("NFC", content))
-                matchers.append(_Matcher(_string_match(response_id, text, True), rule, path, text))
+                matchers.append(_literal(response_id, text, text, True, diacritics, rule, path, report))
             case _:
                 text = _SPACE_RUN_RE.sub(" ", unicodedata.normalize("NFC", rule.pattern)).strip(" ")
-                if diacritics == "fold" and has_diacritic(text):
-                    report.warning(
-                        "diacritics-not-folded",
-                        f"the answer {text!r} has a diacritic, and {report.format} compares "
-                        "diacritics: a response without it is wrong",
-                        path,
-                    )
-                if _inexact_loss(text):
-                    report.warning(
-                        "inexact-answer",
-                        f"the answer {text!r} is matched inexactly in MDQ (compatibility forms, "
-                        f"typographic quotes and dashes, invisible characters) and {report.format} "
-                        "compares it as written, ignoring only the case",
-                        path,
-                    )
-                matchers.append(_Matcher(_string_match(response_id, text, False), rule, path, text))
+                form = inexact_form(rule.pattern.strip(" \t"), diacritics)
+                matchers.append(_literal(response_id, text, form, False, diacritics, rule, path, report))
     return matchers
+
+
+def _literal(
+    response_id: str,
+    text: str,
+    form: str,
+    exact: bool,
+    diacritics: Diacritics,
+    rule: AnswerPattern,
+    path: tuple[str | int, ...],
+    report: Report,
+) -> _Matcher:
+    """
+    A literal as a `patternMatch` that reproduces its comparison (`_qti_literal`).
+    A `stringMatch` is never the same: MDQ trims the response, and that is only
+    one of the differences. The literal is reported (`inexact-answer`) for what
+    the pattern leaves out, and it is a `stringMatch` of `text` if XML cannot
+    hold it in a pattern (the XML check of the item reports it).
+    """
+    try:
+        pattern, reasons = literal_pattern(form, exact=exact, diacritics=diacritics)
+    except UntranslatableRegex:
+        return _Matcher(_string_match(response_id, text, exact), rule, path, text)
+    if reasons:
+        report.warning(
+            "inexact-answer",
+            f"the answer {text!r} has {'; '.join(reasons)}: {report.format} cannot "
+            "compare it as MDQ does, and a response that writes it so is wrong there",
+            path,
+        )
+
+    def expression() -> ET.Element:
+        return _call("patternMatch", _variable(response_id), pattern=pattern)
+
+    return _Matcher(expression, rule, path, text)
 
 
 def _string_match(response_id: str, text: str, case_sensitive: bool) -> Callable[[], ET.Element]:
@@ -349,11 +375,13 @@ def text_box(
     """
     The text box of a short answer or of a short answer blank.
 
-    A bare literal is a `stringMatch` that ignores the case, and a backtick
-    literal one that does not. QTI cannot fold diacritics, collapse the white
-    space of the response or normalize it to NFC: those are reported or, for the
-    last two, left as they are. A regex is a `patternMatch` if XML Schema can
-    express it, with the trim of the regex subject written into the pattern.
+    A literal is a `patternMatch` that writes its comparison as a regex
+    (`_qti_literal`): the trim and the white space runs of the response, the
+    case of a bare literal, its quotes, dashes, compatibility forms and, with
+    `diacritics: fold`, its diacritics, and the NFC forms of an exact literal. What
+    the regex cannot say is reported (`inexact-answer`). A regex is a
+    `patternMatch` if XML Schema can express it, with the trim of the regex
+    subject written into the pattern.
 
     Args:
         accept: The patterns of the correct responses.
