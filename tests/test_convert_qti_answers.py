@@ -448,6 +448,12 @@ def test_fill_in_score_is_exact(case: dict[str, Any], strategy: str, weight: flo
         d.get("identifier"): d.get("baseType")
         for d in ET.fromstring(converted.value).iter(_tag("responseDeclaration"))
     }
+    choice_ids = {
+        str(i.get("responseIdentifier")).removeprefix("RESPONSE-"): [
+            c.get("identifier") for c in i.iter(_tag("inlineChoice"))
+        ]
+        for i in ET.fromstring(converted.value).iter(_tag("inlineChoiceInteraction"))
+    }
     for example in case["examples"]:
         response = example["response"]
         if "manual" in example or strategy not in example.get("scores", {}):
@@ -460,6 +466,9 @@ def test_fill_in_score_is_exact(case: dict[str, Any], strategy: str, weight: flo
             value = _blank_response(
                 blank, response.get(blank_id), kinds[f"RESPONSE-{blank_id}"] == "integer"
             )
+            if blank["type"] == "multiple-choice" and value is not None:
+                # Choice ids repeated across blanks get a suffix in the export.
+                value = choice_ids[blank_id][[c["id"] for c in blank["choices"]].index(value)]
             if value is None and response.get(blank_id) is not None:
                 enterable = False
             given[f"RESPONSE-{blank_id}"] = value
